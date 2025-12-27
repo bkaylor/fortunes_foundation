@@ -1,0 +1,11 @@
+
+This is a solitaire game.
+
+Jon Blow mentioned on a stream once while playing Fortune's Foundation:
+- Difficulty setting.
+- Button to check if the current state is solveable.
+- Re-try specific boards.
+
+Maybe I should start by trying to clone Fortune's Foundation and add those features.
+Or normal solitaire plus those features.
+
