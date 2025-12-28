@@ -5,7 +5,6 @@
 
 #include "include/raylib.h"
 
-// TODO(bkaylor): Green, Red, Gold, Blue. Tarots are Black w/ gold lettering.
 enum Suit
 {
     HEARTS = 0,
@@ -33,6 +32,18 @@ struct Card_Value
 };
 typedef struct Card_Value Card_Value;
 
+struct Animation
+{
+    Vector2 start_position;
+    Vector2 end_position;
+
+    float animation_time;
+    float total_animation_time;
+
+    int destination_stack;
+};
+typedef struct Animation Animation;
+
 struct Card 
 {
     int id;
@@ -41,6 +52,9 @@ struct Card
     Vector2 position;
     bool is_draggable;
     int stack_id;
+
+    bool is_animating;
+    Animation animation;
 };
 typedef struct Card Card;
 
@@ -53,7 +67,6 @@ enum Stack_Type
 };
 typedef enum Stack_Type Stack_Type;
 
-// TODO(bkaylor): Give stack a position and grow delta, so we don't have to position the cards every frame.
 struct Stack
 {
     int id;
@@ -82,6 +95,35 @@ struct Board
     Stack tarot_deposits[2];
 };
 typedef struct Board Board; 
+
+float lerp(float a, float b, float t)
+{
+    return a + t * (b - a);
+}
+
+Vector2 lerp_vector2(Vector2 a, Vector2 b, float t)
+{
+    return (Vector2){
+        .x = lerp(a.x, b.x, t),
+        .y = lerp(a.y, b.y, t),
+    };
+}
+
+Vector2 add_vector2(Vector2 a, Vector2 b)
+{
+    return (Vector2){
+        .x = a.x + b.x,
+        .y = a.y + b.y,
+    };
+}
+
+Vector2 scale_vector2(Vector2 a, float scale)
+{
+    return (Vector2){
+        .x = a.x * scale,
+        .y = a.y * scale,
+    };
+}
 
 // Get the spritesheet rectangle for a given card.
 Rectangle get_card_rec(Card c)
@@ -243,7 +285,6 @@ Stack_Type get_stack_type_from_id(Board board, int id)
     return result;
 }
 
-
 bool move_card_to_stack(Board *board, Stack *stack, Card *card)
 {
     bool result = false;
@@ -338,6 +379,8 @@ void draw_card(Card card, Vector2 card_dest_dimensions, Texture texture, float r
     {
         char buffer[20];
         snprintf(buffer, sizeof(buffer), "%d", card.rank);
+
+        // TODO(bkaylor): If the card is rotated 90, draw the tarot number in the right place.
         Vector2 card_text_position = (Vector2){card.position.x + 28, card.position.y + 8};
         DrawTextEx(font, buffer, card_text_position, font_size, font_spacing, BLACK); 
     }
@@ -352,6 +395,10 @@ int main(int argc, char *argv[])
     InitWindow((int)window_size.x, (int)window_size.y, "Fortune's Foundation");
     Font font = LoadFont("Constantia.ttf");
     SetTargetFPS(144);
+
+    float dt = 0.0f;
+    
+    int win_count = 0;
 
     char *texture_filename = "cards/cardsLarge_tilemap.png";
     Texture2D texture = LoadTexture(texture_filename);
@@ -377,7 +424,6 @@ int main(int argc, char *argv[])
         0.0f
     };
 
-    // TODO(bkaylor): Fortune's Foundation board.
     // Setup deck.
     int num_cards = 70; // 52 + 22 - 4
     Card deck[70];
@@ -413,16 +459,42 @@ int main(int argc, char *argv[])
     Board board;
     board.deposit_blocker = NULL;
     board.deposits_are_blocked = false;
-    
     board.stack_count = 11;
+    board.deposit_count = 4;
+    board.tarot_deposit_count = 2;
+
+    int deposit_max_height = 15;
+    int stack_padding = 15;
+
+    Vector2 stack_deltas = {
+        .x = card_dest_dimensions.x + stack_padding,
+        .y = 20 * card_scale,
+    };
+    Vector2 board_dimensions = {
+        .x = stack_deltas.x*board.stack_count,
+        .y = stack_deltas.y*deposit_max_height,
+    };
+    Vector2 board_origin = {
+        .x = window_size.x/2 - board_dimensions.x/2,
+        .y = window_size.y/2 - board_dimensions.y/3,
+    };
+
     for (int i = 0; i < board.stack_count; i += 1)
     {
         board.stacks[i].id = i;
         board.stacks[i].height = 0;
-        board.stacks[i].max_height = 15;
+        board.stacks[i].max_height = deposit_max_height;
         board.stacks[i].start_height = 7;
+        board.stacks[i].position = (Vector2){
+            .x = board_origin.x + (i * stack_deltas.x),
+            .y = board_origin.y,
+        };
+        board.stacks[i].delta = (Vector2){
+            .x = 0.0f,
+            .y = stack_deltas.y,
+        };
     }
-    board.deposit_count = 4;
+
     for (int i = 0; i < board.deposit_count; i += 1)
     {
         board.deposits[i] = (Stack){
@@ -430,22 +502,56 @@ int main(int argc, char *argv[])
             .height = 0,
             .max_height = 13,
             .start_height = 1,
+            .position = (Vector2){
+                .x = board_origin.x + ((board.stack_count-(4-i))*stack_deltas.x),
+                .y = board_origin.y - (card_dest_dimensions.y + stack_deltas.y),
+            },
+            .delta = (Vector2){
+                .x = 0.0f,
+                .y = 0.0f,
+            },
         };
     }
-    board.tarot_deposit_count = 2;
-    for (int i = 0; i < board.tarot_deposit_count; i += 1)
+
     {
-        board.tarot_deposits[i] = (Stack){
-            .id = board.stack_count + board.deposit_count + i,
+        board.tarot_deposits[0] = (Stack){
+            .id = board.stack_count + board.deposit_count + 0,
             .height = 0,
             .max_height = 22,
             .start_height = 0,
+            .position = (Vector2){
+                .x = board_origin.x,
+                .y = board_origin.y - (card_dest_dimensions.y + stack_deltas.y),
+            },
+            .delta = (Vector2){
+                .x = 4.0f,
+                .y = 0.0f,
+            },
+        };
+    }
+    {
+        board.tarot_deposits[1] = (Stack){
+            .id = board.stack_count + board.deposit_count + 1,
+            .height = 0,
+            .max_height = 22,
+            .start_height = 0,
+            .position = (Vector2){
+                .x = board_origin.x + (stack_deltas.x * 4),
+                .y = board_origin.y - (card_dest_dimensions.y + stack_deltas.y),
+            },
+            .delta = (Vector2){
+                .x = -4.0f,
+                .y =  0.0f,
+            },
         };
     }
 
     bool first_time = true;
+    bool should_reset = false;
     while (!WindowShouldClose())
     {
+        dt = GetFrameTime() * 1000;
+
         //
         // Input.
         // 
@@ -456,9 +562,13 @@ int main(int argc, char *argv[])
         // Vector2 GetMousePosition(void);         // Get mouse position XY
         // Vector2 GetMouseDelta(void);            // Get mouse delta between frames
         mouse_position = GetMousePosition();
+
+        // TODO(bkaylor): Check if mouse is pressed this frame, instead of down.
         mouse_is_down = IsMouseButtonDown(0);
 
-        if (first_time || IsKeyPressed(KEY_R))
+        should_reset = (should_reset || first_time || IsKeyPressed(KEY_R));
+
+        if (should_reset)
         {
             shuffle_deck(deck);
 
@@ -469,7 +579,7 @@ int main(int argc, char *argv[])
                 stack->height = 0;
             }
 
-            // Deposit Aces
+            // Reset deposits and deposit aces
             for (int i = 0; i < board.deposit_count; i += 1)
             {
                 Stack *deposit = &board.deposits[i];
@@ -512,6 +622,7 @@ int main(int argc, char *argv[])
                 }
             }
 
+            should_reset = false;
             first_time = false;
         }
 
@@ -522,19 +633,23 @@ int main(int argc, char *argv[])
         // int GetRandomValue(int min, int max);
 
         // Update positions for all cards.
-        int stack_padding = 15;
-        Vector2 stack_deltas = {
-            .x = card_dest_dimensions.x + stack_padding,
-            .y = 20 * card_scale,
-        };
-        Vector2 board_dimensions = {
-            .x = stack_deltas.x*board.stack_count,
-            .y = stack_deltas.y*board.stacks[0].max_height,
-        };
-        Vector2 board_origin = {
-            .x = window_size.x/2 - board_dimensions.x/2,
-            .y = window_size.y/2 - board_dimensions.y/3,
-        };
+
+        // Handle finished animations
+        for (int i = 0; i < num_cards; i += 1)
+        {
+            Card *card = &deck[i];
+            if (card->is_animating)
+            {
+                if (card->animation.animation_time >= card->animation.total_animation_time)
+                {
+                    move_card_to_stack(&board, 
+                            get_stack_from_id(&board, card->animation.destination_stack), 
+                            get_pointer_to_card_with_id(&board, deck, num_cards, card->id));
+
+                    card->is_animating = false;
+                }
+            }
+        }
 
         // Update positions of cards in stacks
         for (int i = 0; i < board.stack_count; i += 1)
@@ -543,12 +658,25 @@ int main(int argc, char *argv[])
             for (int j = 0; j < stack->height; j += 1)
             {
                 Card *card = stack->cards[j];
-                if (!selected_card || card->id != selected_card->id)
+
+                // Handle animations
+                if (card->is_animating)
                 {
-                    card->position = (Vector2){
-                        .x = board_origin.x + (i * stack_deltas.x),
-                        .y = board_origin.y + (j * stack_deltas.y),
-                    };
+                    if (card->animation.animation_time < card->animation.total_animation_time)
+                    {
+                        card->position = lerp_vector2(
+                                card->animation.start_position, 
+                                card->animation.end_position, 
+                                card->animation.animation_time/card->animation.total_animation_time
+                        );
+                        card->is_draggable = false;
+
+                        card->animation.animation_time += dt;
+                    }
+                }
+                else if (!selected_card || card->id != selected_card->id)
+                {
+                    card->position = add_vector2(stack->position, scale_vector2(stack->delta, (float)j));
 
                     // TODO(bkaylor): Handle dragging stacks.
                     card->is_draggable = (j == stack->height-1);
@@ -563,10 +691,7 @@ int main(int argc, char *argv[])
             for (int j = 0; j < deposit->height; j += 1)
             {
                 Card *card = deposit->cards[j];
-                card->position = (Vector2){
-                    .x = board_origin.x + ((board.stack_count-(4-i))*stack_deltas.x),
-                    .y = board_origin.y - (card_dest_dimensions.y + stack_deltas.y),
-                };
+                card->position = add_vector2(deposit->position, scale_vector2(deposit->delta, (float)j));
             }
         }
 
@@ -580,6 +705,7 @@ int main(int argc, char *argv[])
                     .x = board_origin.x + (j * 2),
                     .y = board_origin.y - (card_dest_dimensions.y + stack_deltas.y),
                 };
+                card->position = add_vector2(deposit->position, scale_vector2(deposit->delta, (float)j));
             }
         }
 
@@ -588,10 +714,7 @@ int main(int argc, char *argv[])
             for (int j = 0; j < deposit->height; j += 1)
             {
                 Card *card = deposit->cards[j];
-                card->position = (Vector2){
-                    .x = board_origin.x + (stack_deltas.x * 4) - (j * 2),
-                    .y = board_origin.y - (card_dest_dimensions.y + stack_deltas.y),
-                };
+                card->position = add_vector2(deposit->position, scale_vector2(deposit->delta, (float)j));
             }
         }
 
@@ -924,6 +1047,7 @@ int main(int argc, char *argv[])
         }
 
         // Move any movable cards at the top of each stack.
+        // Rather than immediately moving the card, we should set up an animation to slide it from A to B.
         {
             for (int i = 0; i < board.stack_count; i += 1)
             {
@@ -933,16 +1057,48 @@ int main(int argc, char *argv[])
                     Card *last_card = stack->cards[stack->height-1];
                     for (int j = 0; j < cards_to_move_count; j += 1)
                     {
-                        if (last_card->id == cards_to_move[j])
+                        if (last_card->id == cards_to_move[j] && !last_card->is_animating)
                         {
-                            move_card_to_stack(&board, 
-                                    get_stack_from_id(&board, destination_stacks[j]), 
-                                    get_pointer_to_card_with_id(&board, deck, num_cards, last_card->id));
+                            Stack *target_stack = get_stack_from_id(&board, destination_stacks[j]);
+                            Vector2 target_position = add_vector2(
+                                target_stack->position, 
+                                scale_vector2(target_stack->delta, (float)target_stack->height)
+                            ); 
+
+                            // Setup animation
+                            last_card->animation = (Animation){
+                                .start_position = last_card->position,
+                                .end_position = target_position,
+                                .animation_time = 0.0f,
+                                .total_animation_time = 300.0f,
+                                .destination_stack = destination_stacks[j],
+                            };
+
+
+                            last_card->is_animating = true;
                         }
                     }
                 }
             }
         }
+
+        // Check if we won.
+        int non_empty_stacks = 0;
+        for (int i = 0; i < board.stack_count; i += 1)
+        {
+            Stack stack = board.stacks[i]; 
+            if (stack.height != 0)
+            {
+                non_empty_stacks += 1;
+            }
+        }
+
+        if (non_empty_stacks == 0)
+        {
+            win_count += 1;
+            should_reset = true;
+        }
+        
 
         // TODO(bkaylor): Should probably also check the deposit blocker, for tarots automoves.
 
@@ -954,7 +1110,6 @@ int main(int argc, char *argv[])
         //
         // Render.
         //
-        // TODO(bkaylor): Card interpolation animations.
         BeginDrawing();
         
         ClearBackground(RAYWHITE);
@@ -1014,6 +1169,16 @@ int main(int argc, char *argv[])
             }
         }
 
+        // Draw animating cards on top.
+        for (int i = 0; i < num_cards; i += 1)
+        {
+            Card card = deck[i];
+            if (card.is_animating)
+            {
+                draw_card(card, card_dest_dimensions, texture, 0, font, font_size, font_spacing);
+            }
+        }
+
         // Draw deposit blocker.
         if (board.deposits_are_blocked)
         {
@@ -1035,6 +1200,11 @@ int main(int argc, char *argv[])
         snprintf(buffer, sizeof(buffer), "%d", fps);
         DrawTextEx(font, buffer, (Vector2){20, 20}, font_size, font_spacing, BLACK); 
         */
+
+        // Draw wins.
+        char buffer[20];
+        snprintf(buffer, sizeof(buffer), "%d wins", win_count);
+        DrawTextEx(font, buffer, (Vector2){20, 80}, font_size, font_spacing, BLACK); 
 
         // void DrawRectangle(int posX, int posY, int width, int height, Color color);
         // void DrawRectangleRec(Rectangle rec, Color color);
