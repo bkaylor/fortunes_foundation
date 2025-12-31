@@ -380,7 +380,6 @@ void draw_card(Card card, Vector2 card_dest_dimensions, Texture texture, float r
         char buffer[20];
         snprintf(buffer, sizeof(buffer), "%d", card.rank);
 
-        // TODO(bkaylor): If the card is rotated 90, draw the tarot number in the right place.
         Vector2 card_text_position = (Vector2){card.position.x + 28, card.position.y + 8};
         if (rotation == 90)
         {
@@ -613,7 +612,15 @@ int main(int argc, char *argv[])
             board.deposit_blocker = NULL;
             board.deposits_are_blocked = false;
 
-            // TODO(bkaylor): Stop any animating cards.
+            // Stop any animating cards.
+            // TODO(bkaylor): There's a weird thing where, if the card is automoving, we reset, AND the "new" board
+            // starts automoving the same card on frame 1, it will start automoving from it's mid-animation position 
+            // from last board.
+            for (int i = 0; i < num_cards; i += 1)
+            {
+                Card *card = &deck[i];
+                card->is_animating = false;
+            }
 
             // Distribute cards to stacks
             int card_index = 0;
@@ -646,100 +653,6 @@ int main(int argc, char *argv[])
         //
         // void SetRandomSeed(unsigned int seed);
         // int GetRandomValue(int min, int max);
-
-        // Update positions for all cards.
-
-        // Handle finished animations
-        for (int i = 0; i < num_cards; i += 1)
-        {
-            Card *card = &deck[i];
-            if (card->is_animating)
-            {
-                if (card->animation.animation_time >= card->animation.total_animation_time)
-                {
-                    move_card_to_stack(&board, 
-                            get_stack_from_id(&board, card->animation.destination_stack), 
-                            get_pointer_to_card_with_id(&board, deck, num_cards, card->id));
-
-                    card->is_animating = false;
-                }
-            }
-        }
-
-        // Update positions of cards in stacks
-        for (int i = 0; i < board.stack_count; i += 1)
-        {
-            Stack *stack = &board.stacks[i]; 
-            for (int j = 0; j < stack->height; j += 1)
-            {
-                Card *card = stack->cards[j];
-
-                // Handle animations
-                if (card->is_animating)
-                {
-                    if (card->animation.animation_time < card->animation.total_animation_time)
-                    {
-                        card->position = lerp_vector2(
-                                card->animation.start_position, 
-                                card->animation.end_position, 
-                                card->animation.animation_time/card->animation.total_animation_time
-                        );
-                        card->is_draggable = false;
-
-                        card->animation.animation_time += dt;
-                    }
-                }
-                else if (!selected_card || card->id != selected_card->id)
-                {
-                    card->position = add_vector2(stack->position, scale_vector2(stack->delta, (float)j));
-
-                    card->is_draggable = (j == stack->height-1);
-                }
-            }
-        }
-
-        // Update positions of cards in deposits
-        for (int i = 0; i < board.deposit_count; i += 1)
-        {
-            Stack *deposit = &board.deposits[i];
-            for (int j = 0; j < deposit->height; j += 1)
-            {
-                Card *card = deposit->cards[j];
-                card->position = add_vector2(deposit->position, scale_vector2(deposit->delta, (float)j));
-            }
-        }
-
-        // Update positions of cards in tarot deposits
-        {
-            Stack *deposit = &board.tarot_deposits[0];
-            for (int j = 0; j < deposit->height; j += 1)
-            {
-                Card *card = deposit->cards[j];
-                card->position = (Vector2){
-                    .x = board_origin.x + (j * 2),
-                    .y = board_origin.y - (card_dest_dimensions.y + stack_deltas.y),
-                };
-                card->position = add_vector2(deposit->position, scale_vector2(deposit->delta, (float)j));
-            }
-        }
-
-        {
-            Stack *deposit = &board.tarot_deposits[1];
-            for (int j = 0; j < deposit->height; j += 1)
-            {
-                Card *card = deposit->cards[j];
-                card->position = add_vector2(deposit->position, scale_vector2(deposit->delta, (float)j));
-            }
-        }
-
-        // Update position of deposit blocker card
-        if (board.deposits_are_blocked && (board.deposit_blocker != selected_card))
-        {
-            board.deposit_blocker->position = (Vector2){
-                .x = board_origin.x + (((board.stack_count-1.5f)*stack_deltas.x)),
-                .y = board_origin.y - (card_dest_dimensions.y + stack_deltas.y) + card_dest_dimensions.x/3,
-            };
-        }
 
         // Handle dragging.
         if (mouse_is_down)
@@ -783,11 +696,6 @@ int main(int argc, char *argv[])
                 }
 
                 // Check for collision with deposit blocker. 
-                // TODO(bkaylor): Deposit blocker rotation causes some weirdness.
-                //  1. The hitbox is not right- have to aim to the right of the rotated card to drag it.
-                //  2. The origin is not right- have to drag to the right of a stack to drop it on.
-                //  3. If a tarot, the number is not drawn in the right place.
-                //     Can we draw rotated text with raylib? Have to do some Image fiddling?
                 if (board.deposits_are_blocked)
                 {
                     Card *c = board.deposit_blocker;
@@ -1151,6 +1059,101 @@ int main(int argc, char *argv[])
             }
         }
 
+        // Update positions for all cards.
+
+        // Handle finished animations
+        for (int i = 0; i < num_cards; i += 1)
+        {
+            Card *card = &deck[i];
+            if (card->is_animating)
+            {
+                if (card->animation.animation_time >= card->animation.total_animation_time)
+                {
+                    move_card_to_stack(&board, 
+                            get_stack_from_id(&board, card->animation.destination_stack), 
+                            get_pointer_to_card_with_id(&board, deck, num_cards, card->id));
+
+                    card->is_animating = false;
+                }
+            }
+        }
+
+        // Update positions of cards in stacks
+        for (int i = 0; i < board.stack_count; i += 1)
+        {
+            Stack *stack = &board.stacks[i]; 
+            for (int j = 0; j < stack->height; j += 1)
+            {
+                Card *card = stack->cards[j];
+
+                // Handle animations
+                if (card->is_animating)
+                {
+                    if (card->animation.animation_time < card->animation.total_animation_time)
+                    {
+                        card->position = lerp_vector2(
+                                card->animation.start_position, 
+                                card->animation.end_position, 
+                                card->animation.animation_time/card->animation.total_animation_time
+                        );
+                        card->is_draggable = false;
+
+                        card->animation.animation_time += dt;
+                    }
+                }
+                else if (!selected_card || card->id != selected_card->id)
+                {
+                    card->position = add_vector2(stack->position, scale_vector2(stack->delta, (float)j));
+
+                    card->is_draggable = (j == stack->height-1);
+                }
+            }
+        }
+
+        // Update positions of cards in deposits
+        for (int i = 0; i < board.deposit_count; i += 1)
+        {
+            Stack *deposit = &board.deposits[i];
+            for (int j = 0; j < deposit->height; j += 1)
+            {
+                Card *card = deposit->cards[j];
+                card->position = add_vector2(deposit->position, scale_vector2(deposit->delta, (float)j));
+            }
+        }
+
+        // Update positions of cards in tarot deposits
+        {
+            Stack *deposit = &board.tarot_deposits[0];
+            for (int j = 0; j < deposit->height; j += 1)
+            {
+                Card *card = deposit->cards[j];
+                card->position = (Vector2){
+                    .x = board_origin.x + (j * 2),
+                    .y = board_origin.y - (card_dest_dimensions.y + stack_deltas.y),
+                };
+                card->position = add_vector2(deposit->position, scale_vector2(deposit->delta, (float)j));
+            }
+        }
+
+        {
+            Stack *deposit = &board.tarot_deposits[1];
+            for (int j = 0; j < deposit->height; j += 1)
+            {
+                Card *card = deposit->cards[j];
+                card->position = add_vector2(deposit->position, scale_vector2(deposit->delta, (float)j));
+            }
+        }
+
+        // Update position of deposit blocker card
+        if (board.deposits_are_blocked && (board.deposit_blocker != selected_card))
+        {
+            board.deposit_blocker->position = (Vector2){
+                .x = board_origin.x + (((board.stack_count-1.5f)*stack_deltas.x)),
+                .y = board_origin.y - (card_dest_dimensions.y + stack_deltas.y) + card_dest_dimensions.x/3,
+            };
+        }
+
+
         // Check if we won.
         int non_empty_stacks = 0;
         for (int i = 0; i < board.stack_count; i += 1)
@@ -1249,6 +1252,7 @@ int main(int argc, char *argv[])
         }
 
         // Draw deposit blocker.
+        // TODO(bkaylor): Rotated card draws in wrong position for a frame (?) on mouse-up drag complete.
         if (board.deposits_are_blocked)
         {
             Card card = *(board.deposit_blocker);
