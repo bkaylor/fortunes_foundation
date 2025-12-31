@@ -418,6 +418,7 @@ int main(int argc, char *argv[])
 
     Card *selected_card = NULL;
     bool card_is_being_dragged = false;
+    bool is_stack_move = true;
 
     Vector2 drag_point = {
         0.0f, 
@@ -564,7 +565,7 @@ int main(int argc, char *argv[])
         mouse_position = GetMousePosition();
 
         // TODO(bkaylor): Check if mouse is pressed this frame, instead of down.
-        mouse_is_down = IsMouseButtonDown(0);
+        mouse_is_down = IsMouseButtonDown(0) || IsMouseButtonDown(1);
 
         should_reset = (should_reset || first_time || IsKeyPressed(KEY_R));
 
@@ -794,6 +795,7 @@ int main(int argc, char *argv[])
                 if (selected_card)
                 {
                     card_is_being_dragged = mouse_is_down;
+                    is_stack_move = IsMouseButtonDown(0);
                     drag_point = (Vector2){
                         .x = mouse_position.x - selected_card->position.x,
                         .y = mouse_position.y - selected_card->position.y,
@@ -848,6 +850,47 @@ int main(int argc, char *argv[])
                     bool card_is_over_stack = CheckCollisionPointRec(selected_card->position, stack_target_rect);
                     if (card_is_over_stack && can_place)
                     {
+                        // If this is a stack move, move this card, but also setup automove for rest of stack.
+                        if (is_stack_move)
+                        {
+                            Stack *source_stack = &board.stacks[selected_card->stack_id];
+                            int cards_stack_moved_so_far = 1;
+                            Card *previous_card = selected_card;
+
+                            while ((source_stack->height - cards_stack_moved_so_far) > 0)
+                            {
+                                int next_index = (source_stack->height-1) - cards_stack_moved_so_far;
+                                Card *next_card = source_stack->cards[next_index];
+                                bool can_stack = (next_card->suit == previous_card->suit && 
+                                   (abs(next_card->rank - previous_card->rank) == 1));
+                                if (can_stack)
+                                {
+                                    Vector2 target_position = add_vector2(
+                                        stack->position, 
+                                        scale_vector2(stack->delta, (float)(stack->height + cards_stack_moved_so_far + 1))
+                                    ); 
+
+                                    next_card->animation = (Animation){
+                                        .start_position = next_card->position,
+                                        .end_position = target_position,
+                                        .animation_time = 0.0f,
+                                        .total_animation_time = 200.0f + (50.0f * cards_stack_moved_so_far),
+                                        .destination_stack = stack->id,
+                                    };
+
+                                    next_card->is_animating = true;
+
+                                    cards_stack_moved_so_far += 1;
+
+                                    previous_card = next_card;
+                                }
+                                else
+                                {
+                                    break;
+                                }
+                            }
+                        }
+
                         move_card_to_stack(&board, stack, selected_card);
                         break;
                     }
@@ -1073,7 +1116,6 @@ int main(int argc, char *argv[])
                                 .total_animation_time = 300.0f,
                                 .destination_stack = destination_stacks[j],
                             };
-
 
                             last_card->is_animating = true;
                         }
