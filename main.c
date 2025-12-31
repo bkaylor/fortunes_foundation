@@ -382,6 +382,12 @@ void draw_card(Card card, Vector2 card_dest_dimensions, Texture texture, float r
 
         // TODO(bkaylor): If the card is rotated 90, draw the tarot number in the right place.
         Vector2 card_text_position = (Vector2){card.position.x + 28, card.position.y + 8};
+        if (rotation == 90)
+        {
+            card_text_position.x -= 100;
+            card_text_position.y += 15;
+        }
+
         DrawTextEx(font, buffer, card_text_position, font_size, font_spacing, BLACK); 
     }
 }
@@ -525,7 +531,7 @@ int main(int argc, char *argv[])
                 .y = board_origin.y - (card_dest_dimensions.y + stack_deltas.y),
             },
             .delta = (Vector2){
-                .x = 4.0f,
+                .x = 10.0f,
                 .y = 0.0f,
             },
         };
@@ -541,7 +547,7 @@ int main(int argc, char *argv[])
                 .y = board_origin.y - (card_dest_dimensions.y + stack_deltas.y),
             },
             .delta = (Vector2){
-                .x = -4.0f,
+                .x = -10.0f,
                 .y =  0.0f,
             },
         };
@@ -564,10 +570,16 @@ int main(int argc, char *argv[])
         // Vector2 GetMouseDelta(void);            // Get mouse delta between frames
         mouse_position = GetMousePosition();
 
-        // TODO(bkaylor): Check if mouse is pressed this frame, instead of down.
+        // TODO(bkaylor): Check if mouse is _pressed_ this frame, instead of down.
+        //                Otherwise, you can pick up a card while dragging the mouse when you aren't holding a card.
         mouse_is_down = IsMouseButtonDown(0) || IsMouseButtonDown(1);
 
         should_reset = (should_reset || first_time || IsKeyPressed(KEY_R));
+
+        // TODO(bkaylor): Add an undo button. In Fortune's Foundation, it's a button at the top middle of the screen.
+        //                We could do either a button, or just a key (or key chord).
+
+        // TODO(bkaylor): Add a "check if stuck" button. This is big- would require essentially writing a solver.
 
         if (should_reset)
         {
@@ -600,6 +612,8 @@ int main(int argc, char *argv[])
             // Reset deposit blocker
             board.deposit_blocker = NULL;
             board.deposits_are_blocked = false;
+
+            // TODO(bkaylor): Stop any animating cards.
 
             // Distribute cards to stacks
             int card_index = 0;
@@ -679,7 +693,6 @@ int main(int argc, char *argv[])
                 {
                     card->position = add_vector2(stack->position, scale_vector2(stack->delta, (float)j));
 
-                    // TODO(bkaylor): Handle dragging stacks.
                     card->is_draggable = (j == stack->height-1);
                 }
             }
@@ -748,7 +761,7 @@ int main(int argc, char *argv[])
                 for (int i = 0; i < num_cards; i += 1)
                 {
                     Card *c = &deck[i];
-                    if (c->is_draggable)
+                    if (c->is_draggable && (c != board.deposit_blocker))
                     {
                         Rectangle card_rec = {
                             .x = c->position.x,
@@ -769,7 +782,12 @@ int main(int argc, char *argv[])
                     }
                 }
 
-                // TODO(bkaylor): Check for collision with deposit blocker. Broken due to rotated card right now.
+                // Check for collision with deposit blocker. 
+                // TODO(bkaylor): Deposit blocker rotation causes some weirdness.
+                //  1. The hitbox is not right- have to aim to the right of the rotated card to drag it.
+                //  2. The origin is not right- have to drag to the right of a stack to drop it on.
+                //  3. If a tarot, the number is not drawn in the right place.
+                //     Can we draw rotated text with raylib? Have to do some Image fiddling?
                 if (board.deposits_are_blocked)
                 {
                     Card *c = board.deposit_blocker;
@@ -814,6 +832,13 @@ int main(int argc, char *argv[])
             {
                 // Handle card release. Check against target rects.
                 // One target rect for each stack.
+                // TODO(bkaylor): How can we make this better? Add a function to compute drop target rect for a given Stack?
+                Vector2 position_to_use_for_collision = selected_card->position;
+                if (selected_card == board.deposit_blocker)
+                {
+                    position_to_use_for_collision.x -= card_dest_dimensions.y/2;
+                }
+
                 for (int i = 0; i < board.stack_count; i += 1)
                 {
                     Stack *stack = &board.stacks[i]; 
@@ -847,7 +872,7 @@ int main(int argc, char *argv[])
                         can_place = true;
                     }
 
-                    bool card_is_over_stack = CheckCollisionPointRec(selected_card->position, stack_target_rect);
+                    bool card_is_over_stack = CheckCollisionPointRec(position_to_use_for_collision, stack_target_rect);
                     if (card_is_over_stack && can_place)
                     {
                         // If this is a stack move, move this card, but also setup automove for rest of stack.
@@ -897,6 +922,7 @@ int main(int argc, char *argv[])
                 }
 
                 // Four target rects for deposits.
+                // TODO(bkaylor): Do we need target rects for deposits? I think cards should always auto-move (?)
                 for (int i = 0; i < board.deposit_count; i += 1)
                 {
                     Stack *deposit = &board.deposits[i]; 
@@ -913,7 +939,7 @@ int main(int argc, char *argv[])
                     bool can_place = (last_card->suit == selected_card->suit && 
                        (abs(last_card->rank - selected_card->rank) == 1));
 
-                    bool card_is_over_deposit = CheckCollisionPointRec(selected_card->position, deposit_target_rect);
+                    bool card_is_over_deposit = CheckCollisionPointRec(position_to_use_for_collision, deposit_target_rect);
                     if (card_is_over_deposit && can_place)
                     {
                         move_card_to_stack(&board, deposit, selected_card);
@@ -922,6 +948,7 @@ int main(int argc, char *argv[])
                 }
 
                 // Two target rects for tarot deposits.
+                // TODO(bkaylor): Do we need these target rects for tarot deposits? They should always auto-move.
                 {
                     Stack *tarot_deposit = &board.tarot_deposits[0]; 
                     Rectangle tarot_deposit_target_rect = {0};
@@ -950,7 +977,7 @@ int main(int argc, char *argv[])
                         };
                     }
 
-                    bool card_is_over_tarot_deposit = CheckCollisionPointRec(selected_card->position, 
+                    bool card_is_over_tarot_deposit = CheckCollisionPointRec(position_to_use_for_collision,
                             tarot_deposit_target_rect);
                     if (card_is_over_tarot_deposit && can_place)
                     {
@@ -1089,8 +1116,8 @@ int main(int argc, char *argv[])
             }
         }
 
-        // Move any movable cards at the top of each stack.
-        // Rather than immediately moving the card, we should set up an animation to slide it from A to B.
+        // Setup an animation to move any movable cards at the top of each stack.
+        // TODO(bkaylor): When tarot cards animate toward a deposit, they don't exactly target the right position. 
         {
             for (int i = 0; i < board.stack_count; i += 1)
             {
@@ -1105,7 +1132,7 @@ int main(int argc, char *argv[])
                             Stack *target_stack = get_stack_from_id(&board, destination_stacks[j]);
                             Vector2 target_position = add_vector2(
                                 target_stack->position, 
-                                scale_vector2(target_stack->delta, (float)target_stack->height)
+                                scale_vector2(target_stack->delta, (float)target_stack->height-2)
                             ); 
 
                             // Setup animation
@@ -1142,7 +1169,7 @@ int main(int argc, char *argv[])
         }
         
 
-        // TODO(bkaylor): Should probably also check the deposit blocker, for tarots automoves.
+        // TODO(bkaylor): We should check the deposit blocker, for tarots automoves.
 
         // Sort the cards by Y coordinate, so they draw in the right order.
         // Card render_deck[52];
@@ -1227,6 +1254,8 @@ int main(int argc, char *argv[])
             Card card = *(board.deposit_blocker);
             draw_card(card, card_dest_dimensions, texture, 90.0f, font, font_size, font_spacing);
         }
+
+        // TODO(bkaylor): We should have an option to draw all the hitboxes, for debugging and fine-tuning.
 
         // Draw selected card.
         if (selected_card && (selected_card != board.deposit_blocker))
