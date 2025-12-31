@@ -1186,16 +1186,18 @@ int main(int argc, char *argv[])
         
         ClearBackground(RAYWHITE);
 
-        // Draw title.
-        char *text = "Fortune's Foundation";
         float font_size = 32.0f;
         float font_spacing = 0.0f;
+        // Draw title.
+#if 0 
+        char *text = "Fortune's Foundation";
         Vector2 text_rect = MeasureTextEx(font, text, font_size, font_spacing);
         Vector2 text_position = {
             .x = (window_size.x/2) - (text_rect.x/2),
             .y = 20,
         };
         DrawTextEx(font, text, text_position, font_size, font_spacing, BLACK); 
+#endif
         
         // Draw deposits.
         for (int i = 0; i < board.deposit_count; i += 1)
