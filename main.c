@@ -195,6 +195,21 @@ void fill_deck(Card *deck)
 }
 
 // Randomly shuffle the deck.
+
+// TODO(bkaylor): Ensure each board is actually solvable.
+//
+// "Only ~1% of random deals are winnable, so the game comes with a database of deals that were predetermined 
+// to be winnable. They have a lot of "coincidences" in how the cards are ordered, because  that's what it 
+// takes for it to be possible to win a deal."
+//   - Zach Barth
+// https://x.com/zachtronics/status/1705261182930784629
+//
+// And, he says that the game includes "20,000" different seeds for known solvable boards.
+// https://x.com/zachtronics/status/1705345462423974180
+//
+// "The AI is just a conventional breadth-first search AI that tries to make all possible moves in parallel 
+// while pursuing the most promising paths and avoiding redundant work."
+// https://x.com/zachtronics/status/1705261182930784629
 void shuffle_deck(Card *deck)
 {
     int length = 70;
@@ -1293,3 +1308,4 @@ int main(int argc, char *argv[])
 
     return 0;
 }
+
