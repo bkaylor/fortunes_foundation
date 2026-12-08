@@ -180,6 +180,13 @@ Vector2 get_vector_between(Vector2 a, Vector2 b)
     };
 }
 
+
+bool equal_vec2(Vector2 a, Vector2 b)
+{
+    return b.x == a.x && b.y == a.y;
+}
+
+
 // Get the spritesheet rectangle for a given card.
 Rectangle get_card_rec(Card c)
 {
@@ -562,17 +569,6 @@ void compute_final_card_positions(Game *game, Vector2 *final_card_positions)
             .y = game->layout.board_origin.y - (game->layout.card_dimensions.y + game->layout.stack_deltas.y) + game->layout.card_dimensions.x/3,
         };
     }
-
-    // Update position of dragged card
-    /*
-    if (game->selected_card != NULL)
-    {
-        final_card_positions[game->selected_card->id] = (Vector2){
-            .x = game->mouse_position.x - game->drag_point.x,
-            .y = game->mouse_position.y - game->drag_point.y,
-        };
-    }
-    */
 }
 
 int main(int argc, char *argv[])
@@ -909,22 +905,22 @@ int main(int argc, char *argv[])
                         // Fix this.
 
                         // If this is a stack move, move this card, but also setup automove for rest of stack.
+                        Stack *source_stack = NULL;
+                        int cards_in_stack = 1;
                         if (is_stack_move)
                         {
-                            Stack *source_stack = &board->stacks[game.selected_card->stack_id];
-                            int cards_stack_moved_so_far = 1;
+                            source_stack = &board->stacks[game.selected_card->stack_id];
                             Card *previous_card = game.selected_card;
 
-                            while ((source_stack->height - cards_stack_moved_so_far) > 0)
+                            while ((source_stack->height - cards_in_stack) > 0)
                             {
-                                int next_index = (source_stack->height-1) - cards_stack_moved_so_far;
+                                int next_index = (source_stack->height-1) - cards_in_stack;
                                 Card *next_card = source_stack->cards[next_index];
                                 can_place = (next_card->suit == previous_card->suit && 
                                         (abs(next_card->rank - previous_card->rank) == 1));
                                 if (can_place)
                                 {
-                                    move_card_to_stack(board, stack, next_card);
-                                    cards_stack_moved_so_far += 1;
+                                    cards_in_stack += 1;
                                     previous_card = next_card;
                                 }
                                 else
@@ -932,9 +928,22 @@ int main(int argc, char *argv[])
                                     break;
                                 }
                             }
+
                         }
 
-                        move_card_to_stack(board, stack, game.selected_card);
+                        if (cards_in_stack <= 1)
+                        {
+                            move_card_to_stack(board, stack, game.selected_card);
+                        }
+                        else
+                        {
+                            // Actually move them now
+                            for (int j = 0; j < cards_in_stack; j += 1)
+                            {
+                                move_card_to_stack(board, stack, source_stack->cards[source_stack->height-1]);
+                            }
+                        }
+
                         break;
                     }
                 }
@@ -1157,11 +1166,6 @@ int main(int argc, char *argv[])
 
         // TODO(bkaylor): We should check the deposit blocker, for tarots automoves.
 
-        // Sort the cards by Y coordinate, so they draw in the right order.
-        // Card render_deck[52];
-        // memcpy(render_deck, deck, sizeof(deck));
-        // qsort(render_deck, num_cards, sizeof(Card), compare_cards);
-
         //
         // Render.
         //
@@ -1183,12 +1187,55 @@ int main(int argc, char *argv[])
 #endif
 
         // Draw cards.
-        for (int i = 0; i < CARD_COUNT; i += 1)
+        for (int draw_pass = 0; draw_pass < 2; draw_pass += 1)
         {
-            Card card = deck[i];
-            draw_card(card, game.card_positions[card.id], layout->card_dimensions, texture, 0, font, font_size, font_spacing);
+            int total_stack_count = board->stack_count + board->deposit_count + board->tarot_deposit_count;
+            for (int i = 0; i < total_stack_count; i += 1)
+            {
+                Stack *stack = get_stack_from_id(board, i);
+                for (int j = 0; j < stack->height; j += 1)
+                {
+                    Card *card = stack->cards[j];
+                    bool is_moving = !equal_vec2(game.card_positions[card->id], 
+                            final_card_positions[card->id]);
+                    bool should_draw = false;
+
+                    // Pass 0 is non-moving
+                    if (draw_pass == 0)
+                    {
+                        should_draw = !is_moving;
+                    }
+                    else
+                    {
+                        should_draw = is_moving;
+                    }
+
+                    // pass 1 is moving
+                    if (should_draw) 
+                    {
+                        draw_card(*card, game.card_positions[card->id], layout->card_dimensions, 
+                                texture, 0, font, font_size, font_spacing);
+                    }
+                }
+            }
         }
-        
+
+        if (board->deposit_blocker != NULL)
+        {
+            Card *card = board->deposit_blocker;
+            bool is_moving = !equal_vec2(game.card_positions[card->id], final_card_positions[card->id]);
+            if (is_moving) draw_card(*card, game.card_positions[card->id], layout->card_dimensions, texture, 
+                    90.0f, font, font_size, font_spacing);
+        }
+
+        if (game.selected_card != NULL && game.selected_card != board->deposit_blocker)
+        {
+            Card *card = game.selected_card;
+            bool is_moving = !equal_vec2(game.card_positions[card->id], final_card_positions[card->id]);
+            if (is_moving) draw_card(*card, game.card_positions[card->id], layout->card_dimensions, texture, 
+                    0.0f, font, font_size, font_spacing);
+        }
+
         // Draw wins.
         char buffer[20];
         snprintf(buffer, sizeof(buffer), "%d wins", win_count);
