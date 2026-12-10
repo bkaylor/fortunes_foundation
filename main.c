@@ -56,15 +56,7 @@ typedef struct Card_Value Card_Value;
 // to do while the game is animating.
 //
 // I want to change every spot that builds an animation to just itself call move_card_to_stack();
-struct Card 
-{
-    int id;
-    Suit suit;
-    Rank rank;
-    bool is_draggable;
-    int stack_id;
-};
-typedef struct Card Card;
+typedef int Card;
 
 enum Stack_Type
 {
@@ -81,7 +73,7 @@ struct Stack
     int height;
     int max_height;
     int start_height;
-    Card *cards[20];
+    Card cards[20];
 
     Vector2 position;
     Vector2 delta;
@@ -96,7 +88,7 @@ struct Board
     int deposit_count;
     Stack deposits[4];
 
-    Card *deposit_blocker;
+    Card deposit_blocker;
 
     int tarot_deposit_count;
     Stack tarot_deposits[2];
@@ -115,19 +107,31 @@ struct Layout
 };
 typedef struct Layout Layout;
 
+struct History
+{
+    Board boards[256]; 
+    int count;
+};
+typedef struct History History;
+
 struct Game
 {
     Board board;
     Layout layout;
     Vector2 card_positions[CARD_COUNT];
 
-    Card *selected_card;
+    History undo_history;
+    History redo_history;
+
+    Card selected_card;
 
     Vector2 mouse_position;
     bool mouse_is_down;
     Vector2 drag_point;
 };
 typedef struct Game Game;
+
+static Card_Value card_values[CARD_COUNT];
 
 float lerp(float a, float b, float t)
 {
@@ -188,8 +192,10 @@ bool equal_vec2(Vector2 a, Vector2 b)
 
 
 // Get the spritesheet rectangle for a given card.
-Rectangle get_card_rec(Card c)
+Rectangle get_card_rec(Card card)
 {
+    Card_Value c = card_values[card]; 
+
     Rectangle result = {0};
     if (c.suit != TAROT)
     {
@@ -211,61 +217,6 @@ Rectangle get_card_rec(Card c)
     }
 
     return result;
-}
-
-// Put one card of each combination of Suit and Rank into the deck.
-void fill_deck(Card *deck)
-{
-    // Standard 52 playing cards, aces later.
-    int index = 0;
-    for (int i = 0; i < MAX_SUITS-1; i += 1)
-    {
-        for (int j = 0; j < MAX_RANKS; j += 1)
-        {
-            if (j == RANK_A)
-            {
-                continue;
-            }
-
-            deck[index] = (Card){
-                index,
-                i,
-                j,
-                false,
-                0,
-            };
-
-            index += 1;
-        }
-    }
-
-    // 22 tarot cards
-    for (int i = 0; i <= 21; i += 1)
-    {
-        deck[index] = (Card){
-            index,
-            TAROT,
-            i,
-            false,
-            0,
-        };
-
-        index += 1;
-    }
-
-    // 4 aces
-    for (int i = 0; i < 4; i += 1)
-    {
-        deck[index] = (Card){
-            index,
-            i,
-            RANK_A,
-            false,
-            0,
-        };
-
-        index += 1;
-    }
 }
 
 // Randomly shuffle the deck.
@@ -301,40 +252,8 @@ int peek_stack(Stack stack)
     int result = -1;
     if (stack.height > 0)
     {
-        result = stack.cards[stack.height-1]->id;
+        result = stack.cards[stack.height-1];
     }
-    return result;
-}
-
-Card *get_pointer_to_card_with_id(Board *board, Card *deck, int id)
-{
-    Card *result = NULL;
-    if (id != -1)
-    {
-        for (int i = 0; i < CARD_COUNT; i += 1)
-        {
-            if (deck[i].id == id)
-            {
-                result = &deck[i];
-            }
-        }
-    }
-
-    // Must be an ace.
-    if (result == NULL)
-    {
-        for (int i = 0; i < board->deposit_count; i += 1)
-        {
-            Stack *deposit = &board->deposits[i];
-            Card *bottom_card = deposit->cards[0];
-
-            if (bottom_card->id == id)
-            {
-                result = bottom_card;
-            }
-        }
-    }
-
     return result;
 }
 
@@ -357,33 +276,6 @@ Stack_Type get_stack_type_from_id(Board board, int id)
     else
     {
         result = DEPOSIT_BLOCKER;
-    }
-
-    return result;
-}
-
-bool move_card_to_stack(Board *board, Stack *stack, Card *card)
-{
-    bool result = false;
-
-    if (stack->height < stack->max_height)
-    {
-        int old_stack_id = card->stack_id;
-
-        if (get_stack_type_from_id(*board, old_stack_id) != DEPOSIT_BLOCKER)
-        {
-            board->stacks[old_stack_id].height -= 1;
-        }
-        else
-        {
-            board->deposit_blocker = NULL;
-        }
-
-        card->stack_id = stack->id; 
-        stack->cards[stack->height] = card;
-        stack->height += 1;
-
-        result = true;
     }
 
     return result;
@@ -422,16 +314,61 @@ int get_card_id_from_suit_and_rank(Suit suit, Rank rank)
     return result;
 }
 
-void draw_card(Card card, Vector2 card_position, Vector2 card_dimensions, Texture texture, float rotation, 
+Stack *get_stack_with_card(Board *board, Card card)
+{
+    Stack *result = NULL;
+
+    int total_stack_count = board->stack_count + board->deposit_count + board->tarot_deposit_count;
+    for (int i = 0; i < total_stack_count; i += 1)
+    {
+        Stack *stack = get_stack_from_id(board, i);
+        if (stack->height > 0  && stack->cards[stack->height-1] == card)
+        {
+            result = stack;
+            break;
+        }
+    }
+
+    return result;
+}
+
+bool move_card_to_stack(Board *board, Stack *stack, Card card)
+{
+    bool result = false;
+
+    if (stack->height < stack->max_height)
+    {
+        Stack *old_stack = get_stack_with_card(board, card);
+        if (card == board->deposit_blocker)
+        {
+            board->deposit_blocker = -1;
+        }
+        else
+        {
+            old_stack->height -= 1;
+        }
+
+        stack->cards[stack->height] = card;
+        stack->height += 1;
+
+        result = true;
+    }
+
+    return result;
+}
+
+void draw_card(Card c, Vector2 card_position, Vector2 card_dimensions, Texture texture, float rotation, 
         Font font, float font_size, float font_spacing)
 {
-    Rectangle source = get_card_rec(card);
+    Rectangle source = get_card_rec(c);
     Rectangle dest = {
         .x = card_position.x,
         .y = card_position.y,
         .width = card_dimensions.x,
         .height = card_dimensions.y,
     };
+
+    Card_Value card = card_values[c];
 
     Color color = RAYWHITE;
     if (card.suit == HEARTS)
@@ -469,12 +406,13 @@ void draw_card(Card card, Vector2 card_position, Vector2 card_dimensions, Textur
     }
 }
 
-bool can_stack(Stack stack, Card card)
+bool can_stack(Stack stack, Card c)
 {
     bool can = false;
     if (stack.height != 0)
     {
-        Card last_card = *stack.cards[stack.height-1];
+        Card_Value last_card = card_values[stack.cards[stack.height-1]];
+        Card_Value card = card_values[c];
         can = (last_card.suit == card.suit && 
                 (abs(last_card.rank - card.rank) == 1));
     }
@@ -486,15 +424,15 @@ bool can_stack(Stack stack, Card card)
     return can;
 }
 
-Rectangle get_target_rect_for_stack(Game game, Stack stack, Layout layout)
+Rectangle get_target_rect_for_stack(Game *game, Stack stack, Layout layout)
 {
     Rectangle result;
     if (stack.height != 0)
     {
-        Card last_card = *stack.cards[stack.height-1];
+        Card last_card = stack.cards[stack.height-1];
         result = (Rectangle){
-            .x = game.card_positions[last_card.id].x - (layout.target_rect_dimensions.x/2),
-            .y = game.card_positions[last_card.id].y,
+            .x = game->card_positions[last_card].x - (layout.target_rect_dimensions.x/2),
+            .y = game->card_positions[last_card].y,
             .width = layout.target_rect_dimensions.x,
             .height = layout.target_rect_dimensions.y,
         };
@@ -515,6 +453,12 @@ Rectangle get_target_rect_for_stack(Game game, Stack stack, Layout layout)
     return result;
 }
 
+bool card_is_draggable(Board *b, Card c)
+{
+    Stack *s = get_stack_with_card(b, c);
+    return c == s->height-1;
+}
+
 void compute_final_card_positions(Game *game, Vector2 *final_card_positions)
 {
     Board board = game->board;
@@ -525,9 +469,8 @@ void compute_final_card_positions(Game *game, Vector2 *final_card_positions)
         Stack *stack = &board.stacks[i]; 
         for (int j = 0; j < stack->height; j += 1)
         {
-            Card *card = stack->cards[j];
-            final_card_positions[card->id] = add_vector2(stack->position, scale_vector2(stack->delta, (float)j));
-            card->is_draggable = (j == stack->height-1);
+            Card card = stack->cards[j];
+            final_card_positions[card] = add_vector2(stack->position, scale_vector2(stack->delta, (float)j));
         }
     }
 
@@ -537,8 +480,8 @@ void compute_final_card_positions(Game *game, Vector2 *final_card_positions)
         Stack *deposit = &board.deposits[i];
         for (int j = 0; j < deposit->height; j += 1)
         {
-            Card *card = deposit->cards[j];
-            final_card_positions[card->id] = add_vector2(deposit->position, scale_vector2(deposit->delta, (float)j));
+            Card card = deposit->cards[j];
+            final_card_positions[card] = add_vector2(deposit->position, scale_vector2(deposit->delta, (float)j));
         }
     }
 
@@ -547,8 +490,8 @@ void compute_final_card_positions(Game *game, Vector2 *final_card_positions)
         Stack *deposit = &board.tarot_deposits[0];
         for (int j = 0; j < deposit->height; j += 1)
         {
-            Card *card = deposit->cards[j];
-            final_card_positions[card->id] = add_vector2(deposit->position, scale_vector2(deposit->delta, (float)j));
+            Card card = deposit->cards[j];
+            final_card_positions[card] = add_vector2(deposit->position, scale_vector2(deposit->delta, (float)j));
         }
     }
 
@@ -556,15 +499,15 @@ void compute_final_card_positions(Game *game, Vector2 *final_card_positions)
         Stack *deposit = &board.tarot_deposits[1];
         for (int j = 0; j < deposit->height; j += 1)
         {
-            Card *card = deposit->cards[j];
-            final_card_positions[card->id] = add_vector2(deposit->position, scale_vector2(deposit->delta, (float)j));
+            Card card = deposit->cards[j];
+            final_card_positions[card] = add_vector2(deposit->position, scale_vector2(deposit->delta, (float)j));
         }
     }
 
     // Update position of deposit blocker card
-    if (board.deposit_blocker != NULL && (board.deposit_blocker != game->selected_card))
+    if (board.deposit_blocker != -1 && (board.deposit_blocker != game->selected_card))
     {
-        final_card_positions[board.deposit_blocker->id] = (Vector2){
+        final_card_positions[board.deposit_blocker] = (Vector2){
             .x = game->layout.board_origin.x + (((board.stack_count-1.5f)*game->layout.stack_deltas.x)),
             .y = game->layout.board_origin.y - (game->layout.card_dimensions.y + game->layout.stack_deltas.y) + game->layout.card_dimensions.x/3,
         };
@@ -588,30 +531,54 @@ int main(int argc, char *argv[])
     char *texture_filename = "cards/cardsLarge_tilemap.png";
     Texture2D texture = LoadTexture(texture_filename);
 
-    bool card_is_being_dragged = false;
     bool is_stack_move = true;
 
+    //
     // Setup deck.
-    Card deck[CARD_COUNT];
-    fill_deck(deck);
+    //
 
-    for (int i = 0; i < CARD_COUNT; i += 1)
+    // Build static card_values table
+    int index = 0;
+    for (int i = 0; i < 48; i += 1)
     {
-        Card card = deck[i];
-        int computed_id = get_card_id_from_suit_and_rank(card.suit, card.rank);
-        int actual_id = card.id;
-
-        if (actual_id != computed_id)
+        if (i < (MAX_SUITS-1) * MAX_RANKS)
         {
-            printf("ID computed incorrectly for suit %d and rank %d (Got %d, expected %d)\n", 
-                    card.suit, card.rank, computed_id, actual_id);
-        }
+            card_values[index] = (Card_Value){
+                .suit = i / MAX_RANKS,
+                .rank = i % MAX_RANKS,
+            };
+        } 
+
+        index += 1;
     }
 
+    for (int i = 0; i < 22; i += 1)
+    {
+        card_values[index] = (Card_Value){
+            .suit = TAROT,
+            .rank = i,
+        };
+
+        index += 1;
+    }
+
+    for (int i = 0; i < 4; i += 1)
+    {
+        card_values[index] = (Card_Value){
+            .suit = i,
+            .rank = RANK_A,
+        };
+
+        index += 1;
+    }
+
+    Card deck[CARD_COUNT];
+    for (int i = 0; i < CARD_COUNT; i += 1) deck[i] = i;
+
     // Setup game.
-    Game game;
+    static Game game;
     Board *board = &game.board;
-    board->deposit_blocker = NULL;
+    board->deposit_blocker = -1;
     board->stack_count = 11;
     board->deposit_count = 4;
     board->tarot_deposit_count = 2;
@@ -765,7 +732,7 @@ int main(int argc, char *argv[])
                 Stack *deposit = &board->deposits[i];
                 deposit->height = 0;
 
-                deposit->cards[deposit->height] = &deck[CARD_COUNT-(4-i)];
+                deposit->cards[deposit->height] = deck[CARD_COUNT-(4-i)];
                 deposit->height += 1;
             }
 
@@ -777,7 +744,7 @@ int main(int argc, char *argv[])
             }
 
             // Reset deposit blocker
-            board->deposit_blocker = NULL;
+            board->deposit_blocker = -1;
 
             // Distribute cards to stacks
             int card_index = 0;
@@ -791,11 +758,11 @@ int main(int argc, char *argv[])
 
                 while (stack->height < stack->start_height)
                 {
-                    Card *c = &deck[card_index];
+                    Card c = deck[card_index];
 
                     stack->cards[stack->height] = c;
                     stack->height += 1;
-                    c->stack_id = i;
+                    // c->stack_id = i;
 
                     card_index += 1;
                 }
@@ -804,7 +771,7 @@ int main(int argc, char *argv[])
             should_reset = false;
             first_time = false;
 
-            game.selected_card = NULL;
+            game.selected_card = -1;
         }
 
         //
@@ -816,18 +783,18 @@ int main(int argc, char *argv[])
         // Handle dragging.
         if (game.mouse_is_down)
         {
-            if (!card_is_being_dragged)
+            if (game.selected_card != -1)
             {
                 // Check for collision with draggable cards
                 float selected_card_best_y = 0;
                 for (int i = 0; i < CARD_COUNT; i += 1)
                 {
-                    Card *c = &deck[i];
-                    if (c->is_draggable && (c != board->deposit_blocker))
+                    Card c = deck[i];
+                    if (card_is_draggable(board, c) && (c != board->deposit_blocker))
                     {
                         Rectangle card_rec = {
-                            .x = game.card_positions[c->id].x,
-                            .y = game.card_positions[c->id].y,
+                            .x = game.card_positions[c].x,
+                            .y = game.card_positions[c].y,
                             .width = layout->card_dimensions.x,
                             .height = layout->card_dimensions.y,
                         };
@@ -835,9 +802,9 @@ int main(int argc, char *argv[])
                         bool mouse_is_over_card = CheckCollisionPointRec(game.mouse_position, card_rec);
                         if (mouse_is_over_card)
                         {
-                            if (game.card_positions[c->id].y > selected_card_best_y)
+                            if (game.card_positions[c].y > selected_card_best_y)
                             {
-                                selected_card_best_y = game.card_positions[c->id].y;
+                                selected_card_best_y = game.card_positions[c].y;
                                 game.selected_card = c;
                             }
                         }
@@ -845,12 +812,12 @@ int main(int argc, char *argv[])
                 }
 
                 // Check for collision with deposit blocker. 
-                Card *c = board->deposit_blocker;
-                if (c != NULL)
+                Card c = board->deposit_blocker;
+                if (c != -1)
                 {
                     Rectangle card_rec = {
-                        .x = game.card_positions[c->id].x - layout->card_dimensions.y,
-                        .y = game.card_positions[c->id].y,
+                        .x = game.card_positions[c].x - layout->card_dimensions.y,
+                        .y = game.card_positions[c].y,
                         .width = layout->card_dimensions.y,
                         .height = layout->card_dimensions.x,
                     };
@@ -858,9 +825,9 @@ int main(int argc, char *argv[])
                     bool mouse_is_over_card = CheckCollisionPointRec(game.mouse_position, card_rec);
                     if (mouse_is_over_card)
                     {
-                        if (game.card_positions[c->id].y > selected_card_best_y)
+                        if (game.card_positions[c].y > selected_card_best_y)
                         {
-                            selected_card_best_y = game.card_positions[c->id].y;
+                            selected_card_best_y = game.card_positions[c].y;
                             game.selected_card = c;
                         }
                     }
@@ -868,22 +835,21 @@ int main(int argc, char *argv[])
 
                 if (game.selected_card)
                 {
-                    card_is_being_dragged = game.mouse_is_down;
                     is_stack_move = IsMouseButtonDown(0);
                     game.drag_point = (Vector2){
-                        .x = game.mouse_position.x - game.card_positions[game.selected_card->id].x,
-                        .y = game.mouse_position.y - game.card_positions[game.selected_card->id].y,
+                        .x = game.mouse_position.x - game.card_positions[game.selected_card].x,
+                        .y = game.mouse_position.y - game.card_positions[game.selected_card].y,
                     };
                 }
             }
         }
         else // Mouse is up
         {
-            if (card_is_being_dragged)
+            if (game.selected_card != -1)
             {
                 // Handle card release. Check against target rects.
                 // One target rect for each stack.
-                Vector2 position_to_use_for_collision = game.card_positions[game.selected_card->id];
+                Vector2 position_to_use_for_collision = game.card_positions[game.selected_card];
                 if (game.selected_card == board->deposit_blocker)
                 {
                     position_to_use_for_collision.x -= layout->card_dimensions.y/2;
@@ -894,30 +860,29 @@ int main(int argc, char *argv[])
                     Stack *stack = &board->stacks[i]; 
                     if (stack->height == stack->max_height) continue;
 
-                    bool can_place = can_stack(*stack, *game.selected_card);
+                    bool can_place = can_stack(*stack, game.selected_card);
 
-                    Rectangle stack_target_rect = get_target_rect_for_stack(game, *stack, *layout);
+                    Rectangle stack_target_rect = get_target_rect_for_stack(&game, *stack, *layout);
                     bool card_is_over_stack = CheckCollisionPointRec(position_to_use_for_collision, 
                             stack_target_rect);
                     if (card_is_over_stack && can_place)
                     {
-                        // TODO(bkaylor): Moves are different now- we don't just set up animations, but move right away.
-                        // Fix this.
-
-                        // If this is a stack move, move this card, but also setup automove for rest of stack.
+                        // Count up cards to move in this stack
                         Stack *source_stack = NULL;
                         int cards_in_stack = 1;
                         if (is_stack_move)
                         {
-                            source_stack = &board->stacks[game.selected_card->stack_id];
-                            Card *previous_card = game.selected_card;
+                            source_stack = &board->stacks[game.selected_card];
+                            Card pc_id= game.selected_card;
+                            Card_Value previous_card = card_values[pc_id];
 
                             while ((source_stack->height - cards_in_stack) > 0)
                             {
                                 int next_index = (source_stack->height-1) - cards_in_stack;
-                                Card *next_card = source_stack->cards[next_index];
-                                can_place = (next_card->suit == previous_card->suit && 
-                                        (abs(next_card->rank - previous_card->rank) == 1));
+                                Card next_card_id = source_stack->cards[next_index];
+                                Card_Value next_card = card_values[next_card_id];
+                                can_place = (next_card.suit == previous_card.suit && 
+                                        (abs(next_card.rank - previous_card.rank) == 1));
                                 if (can_place)
                                 {
                                     cards_in_stack += 1;
@@ -937,7 +902,7 @@ int main(int argc, char *argv[])
                         }
                         else
                         {
-                            // Actually move them now
+                            // Actually move the cards
                             for (int j = 0; j < cards_in_stack; j += 1)
                             {
                                 move_card_to_stack(board, stack, source_stack->cards[source_stack->height-1]);
@@ -949,12 +914,11 @@ int main(int argc, char *argv[])
                 }
 
                 // Four target rects for deposits.
-                // TODO(bkaylor): Do we need target rects for deposits? I think cards should always auto-move (?)
                 for (int i = 0; i < board->deposit_count; i += 1)
                 {
                     Stack *deposit = &board->deposits[i]; 
-                    Rectangle deposit_target_rect = get_target_rect_for_stack(game, *deposit, *layout);
-                    bool can_place = can_stack(*deposit, *game.selected_card);
+                    Rectangle deposit_target_rect = get_target_rect_for_stack(&game, *deposit, *layout);
+                    bool can_place = can_stack(*deposit, game.selected_card);
 
                     bool card_is_over_deposit = CheckCollisionPointRec(position_to_use_for_collision, 
                             deposit_target_rect);
@@ -966,11 +930,10 @@ int main(int argc, char *argv[])
                 }
 
                 // Two target rects for tarot deposits.
-                // TODO(bkaylor): Do we need these target rects for tarot deposits? They should always auto-move.
                 {
                     Stack *tarot_deposit = &board->tarot_deposits[0]; 
-                    Rectangle tarot_deposit_target_rect = get_target_rect_for_stack(game, *tarot_deposit, *layout);
-                    bool can_place = can_stack(*tarot_deposit, *game.selected_card);
+                    Rectangle tarot_deposit_target_rect = get_target_rect_for_stack(&game, *tarot_deposit, *layout);
+                    bool can_place = can_stack(*tarot_deposit, game.selected_card);
                     bool card_is_over_tarot_deposit = CheckCollisionPointRec(position_to_use_for_collision,
                             tarot_deposit_target_rect);
                     if (card_is_over_tarot_deposit && can_place)
@@ -981,10 +944,10 @@ int main(int argc, char *argv[])
 
                 {
                     Stack *tarot_deposit = &board->tarot_deposits[1]; 
-                    Rectangle tarot_deposit_target_rect = get_target_rect_for_stack(game, *tarot_deposit, *layout);
-                    bool can_place = can_stack(*tarot_deposit, *game.selected_card);
+                    Rectangle tarot_deposit_target_rect = get_target_rect_for_stack(&game, *tarot_deposit, *layout);
+                    bool can_place = can_stack(*tarot_deposit, game.selected_card);
                     bool card_is_over_tarot_deposit = CheckCollisionPointRec(
-                            game.card_positions[game.selected_card->id], tarot_deposit_target_rect);
+                            game.card_positions[game.selected_card], tarot_deposit_target_rect);
                     if (card_is_over_tarot_deposit && can_place)
                     {
                         move_card_to_stack(board, tarot_deposit, game.selected_card);
@@ -992,7 +955,7 @@ int main(int argc, char *argv[])
                 }
 
                 // One target rect for free space.
-                if (board->deposit_blocker == NULL)
+                if (board->deposit_blocker == -1)
                 {
                     Rectangle deposit_blocker_target_rect = {
                         .x = layout->board_origin.x + ((board->stack_count-4)*layout->stack_deltas.x),
@@ -1002,21 +965,18 @@ int main(int argc, char *argv[])
                     };
 
                     bool card_is_over_deposit_blocker = CheckCollisionPointRec(
-                            game.card_positions[game.selected_card->id], deposit_blocker_target_rect);
+                            game.card_positions[game.selected_card], deposit_blocker_target_rect);
                     if (card_is_over_deposit_blocker)
                     {
                         // Move selected card to deposit blocker space.
-                        int old_stack_id = game.selected_card->stack_id;
+                        int old_stack_id = get_stack_with_card(board, game.selected_card)->id;
                         board->stacks[old_stack_id].height -= 1;
 
-                        board->deposit_blocker = game.selected_card;
-                        game.selected_card->stack_id = board->stack_count + board->deposit_count + board->tarot_deposit_count; 
                         board->deposit_blocker = game.selected_card;
                     }
                 }
 
-                card_is_being_dragged = false;
-                game.selected_card = NULL;
+                game.selected_card = -1;
             }
         }
 
@@ -1026,7 +986,7 @@ int main(int argc, char *argv[])
         int destination_stacks[6];
  
         // Check the next card for each deposit
-        if (board->deposit_blocker == NULL)
+        if (board->deposit_blocker == -1)
         {
             for (int i = 0; i < board->deposit_count; i += 1)
             {
@@ -1034,10 +994,10 @@ int main(int argc, char *argv[])
                 if (deposit->height != 0)
                 {
                     int card_id = peek_stack(*deposit);
-                    Card *top_card = get_pointer_to_card_with_id(board, deck, card_id);
-                    if (top_card->rank != RANK_K)
+                    Card_Value top_card = card_values[card_id];
+                    if (top_card.rank != RANK_K)
                     {
-                        cards_to_move[cards_to_move_count] = get_card_id_from_suit_and_rank(top_card->suit, top_card->rank+1);
+                        cards_to_move[cards_to_move_count] = get_card_id_from_suit_and_rank(top_card.suit, top_card.rank+1);
                         destination_stacks[cards_to_move_count] = deposit->id;
                         cards_to_move_count += 1;
                     }
@@ -1053,8 +1013,8 @@ int main(int argc, char *argv[])
                 if (deposit->height != 0)
                 {
                     int card_id = peek_stack(*deposit);
-                    Card *top_card = get_pointer_to_card_with_id(board, deck, card_id);
-                    cards_to_move[cards_to_move_count] = get_card_id_from_suit_and_rank(top_card->suit, top_card->rank+1);
+                    Card_Value top_card = card_values[card_id]; 
+                    cards_to_move[cards_to_move_count] = get_card_id_from_suit_and_rank(top_card.suit, top_card.rank+1);
                     destination_stacks[cards_to_move_count] = deposit->id;
                     cards_to_move_count += 1;
                 }
@@ -1071,8 +1031,8 @@ int main(int argc, char *argv[])
                 if (deposit->height != 0)
                 {
                     int card_id = peek_stack(*deposit);
-                    Card *top_card = get_pointer_to_card_with_id(board, deck, card_id);
-                    cards_to_move[cards_to_move_count] = get_card_id_from_suit_and_rank(top_card->suit, top_card->rank-1);
+                    Card_Value top_card = card_values[card_id];
+                    cards_to_move[cards_to_move_count] = get_card_id_from_suit_and_rank(top_card.suit, top_card.rank-1);
                     destination_stacks[cards_to_move_count] = deposit->id;
                     cards_to_move_count += 1;
                 }
@@ -1085,18 +1045,17 @@ int main(int argc, char *argv[])
             }
         }
 
-        // Setup an animation to move any movable cards at the top of each stack.
-        // TODO(bkaylor): When tarot cards animate toward a deposit, they don't exactly target the right position. 
+        // Move any movable cards at the top of each stack.
         {
             for (int i = 0; i < board->stack_count; i += 1)
             {
                 Stack *stack = &board->stacks[i];
                 if (stack->height > 0)
                 {
-                    Card *last_card = stack->cards[stack->height-1];
+                    Card last_card = stack->cards[stack->height-1];
                     for (int j = 0; j < cards_to_move_count; j += 1)
                     {
-                        if (last_card->id == cards_to_move[j])
+                        if (last_card == cards_to_move[j])
                         {
                             Stack *target_stack = get_stack_from_id(board, destination_stacks[j]);
                             move_card_to_stack(board, target_stack, last_card);
@@ -1111,7 +1070,6 @@ int main(int argc, char *argv[])
         //
         
         // Compute all the positions for the board, compare to current positions, and bump.
-
         Vector2 final_card_positions[CARD_COUNT];
         compute_final_card_positions(&game, final_card_positions);
 
@@ -1119,7 +1077,7 @@ int main(int argc, char *argv[])
         bool something_is_moving = false;
         for (int i = 0; i < CARD_COUNT; i += 1)
         {
-            float bump_size = 1.00f * dt;
+            float bump_size = 1.2f * dt;
             Vector2 vector_between_final_and_current = get_vector_between(game.card_positions[i], 
                     final_card_positions[i]);
             float distance_between_final_and_current = length_of_vector2(vector_between_final_and_current);
@@ -1136,9 +1094,9 @@ int main(int argc, char *argv[])
             }
         }
 
-        if (game.selected_card != NULL)
+        if (game.selected_card != -1)
         {
-            game.card_positions[game.selected_card->id] = (Vector2){
+            game.card_positions[game.selected_card] = (Vector2){
                 .x = game.mouse_position.x - game.drag_point.x,
                 .y = game.mouse_position.y - game.drag_point.y,
             };
@@ -1195,9 +1153,9 @@ int main(int argc, char *argv[])
                 Stack *stack = get_stack_from_id(board, i);
                 for (int j = 0; j < stack->height; j += 1)
                 {
-                    Card *card = stack->cards[j];
-                    bool is_moving = !equal_vec2(game.card_positions[card->id], 
-                            final_card_positions[card->id]);
+                    Card card = stack->cards[j];
+                    bool is_moving = !equal_vec2(game.card_positions[card], 
+                            final_card_positions[card]);
                     bool should_draw = false;
 
                     // Pass 0 is non-moving
@@ -1213,26 +1171,24 @@ int main(int argc, char *argv[])
                     // pass 1 is moving
                     if (should_draw) 
                     {
-                        draw_card(*card, game.card_positions[card->id], layout->card_dimensions, 
+                        draw_card(card, game.card_positions[card], layout->card_dimensions, 
                                 texture, 0, font, font_size, font_spacing);
                     }
                 }
             }
         }
 
-        if (board->deposit_blocker != NULL)
+        if (board->deposit_blocker != -1)
         {
-            Card *card = board->deposit_blocker;
-            bool is_moving = !equal_vec2(game.card_positions[card->id], final_card_positions[card->id]);
-            if (is_moving) draw_card(*card, game.card_positions[card->id], layout->card_dimensions, texture, 
+            Card card = board->deposit_blocker;
+            draw_card(card, game.card_positions[card], layout->card_dimensions, texture, 
                     90.0f, font, font_size, font_spacing);
         }
 
-        if (game.selected_card != NULL && game.selected_card != board->deposit_blocker)
+        if (game.selected_card != -1 && game.selected_card != board->deposit_blocker)
         {
-            Card *card = game.selected_card;
-            bool is_moving = !equal_vec2(game.card_positions[card->id], final_card_positions[card->id]);
-            if (is_moving) draw_card(*card, game.card_positions[card->id], layout->card_dimensions, texture, 
+            Card card = game.selected_card;
+            draw_card(card, game.card_positions[card], layout->card_dimensions, texture, 
                     0.0f, font, font_size, font_spacing);
         }
 
