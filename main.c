@@ -1,4 +1,6 @@
 
+// TODO(bkaylor): Bug list
+// Cards on foundations are draggable
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,27 +37,6 @@ struct Card_Value
 };
 typedef struct Card_Value Card_Value;
 
-// TODO(bkaylor): I'm going to do a refactor of the animation system. Basically, 
-// it won't exist. The cards will have an actual logical position, and a physical
-// position. The correct physical position can be computed for a given logical 
-// position. However, when we move a card, we don't immediately change its physical
-// position to that computed from its logical position- we lerp it there. Except we
-// don't want to even keep track of the time of lerp, just at a fixed speed. Yes, that
-// means that cards that are farther away from their destination will get there later.
-// But that's fine. 
-//
-// I'll store the physical positions in an array, and the rendering will use them.
-//
-// First I'll just delete the animation struct and everything that uses it. Then I'll
-// put in the new system. I think that'll be good and really nothing of value will be lost.
-// The thing I have to be careful of is, I'll essentialy be writing a big 
-// "get_final_position_of_card(Board, Card)" which is currently spread all over the place.
-// Well, really it shouldn't do it for a single card, it should just iterate over the board and
-// get the final positions for everything, then bump all the current positions towards them. We
-// can say animation is done if nothing was bumped, as there are still some things we don't want
-// to do while the game is animating.
-//
-// I want to change every spot that builds an animation to just itself call move_card_to_stack();
 typedef int Card;
 
 enum Stack_Type
@@ -132,6 +113,42 @@ struct Game
 typedef struct Game Game;
 
 static Card_Value card_values[CARD_COUNT];
+
+void print_card_string_from_id(int id)
+{
+    Card_Value card_value = card_values[id];
+
+    char suit_letter = '?';
+    switch (card_value.suit)
+    {
+        case HEARTS: suit_letter = 'H'; break;
+        case DIAMONDS: suit_letter = 'D'; break;
+        case CLUBS: suit_letter = 'C'; break;
+        case SPADES: suit_letter = 'S'; break;
+        case TAROT: suit_letter = 'T'; break;
+    }
+
+    char rank_letter = '?';
+    switch(card_value.rank)
+    {
+        case RANK_A:  rank_letter = 'A'; break;
+        case RANK_2:  rank_letter = '2'; break;
+        case RANK_3:  rank_letter = '3'; break;
+        case RANK_4:  rank_letter = '4'; break;
+        case RANK_5:  rank_letter = '5'; break;
+        case RANK_6:  rank_letter = '6'; break;
+        case RANK_7:  rank_letter = '7'; break;
+        case RANK_8:  rank_letter = '8'; break;
+        case RANK_9:  rank_letter = '9'; break;
+        case RANK_10: rank_letter = 'T'; break;
+        case RANK_J:  rank_letter = 'J'; break;
+        case RANK_Q:  rank_letter = 'Q'; break;
+        case RANK_K:  rank_letter = 'K'; break;
+    }
+
+    printf("%c%c", suit_letter, rank_letter);
+}
+
 
 float lerp(float a, float b, float t)
 {
@@ -247,6 +264,27 @@ void shuffle_deck(Card *deck)
     }
 }
 
+void move_card_to_index(Card *deck, int id, int index)
+{
+    for (int i = 0; i < CARD_COUNT; i += 1)
+    {
+        if (deck[i] == id)
+        {
+            Card temp = deck[index];
+            deck[index] = deck[i];
+            deck[i] = temp;
+        }
+    }
+}
+
+void move_aces_to_back(Card *deck)
+{
+    for (int i = 0; i < 4; i += 1) 
+    {
+        move_card_to_index(deck, 13*i, CARD_COUNT-(4-i));
+    }
+}
+
 int peek_stack(Stack stack)
 {
     int result = -1;
@@ -306,12 +344,7 @@ Stack *get_stack_from_id(Board *board, int id)
 
 int get_card_id_from_suit_and_rank(Suit suit, Rank rank)
 {
-    int result = (suit * (MAX_RANKS-1)) + rank - 1;
-
-    if (suit == TAROT) result += 1;
-
-    if (suit != TAROT && rank == RANK_A) result = 70 + suit;
-    return result;
+    return suit * MAX_RANKS + rank;
 }
 
 Stack *get_stack_with_card(Board *board, Card card)
@@ -322,7 +355,7 @@ Stack *get_stack_with_card(Board *board, Card card)
     for (int i = 0; i < total_stack_count; i += 1)
     {
         Stack *stack = get_stack_from_id(board, i);
-        if (stack->height > 0  && stack->cards[stack->height-1] == card)
+        if (stack->height > 0 && stack->cards[stack->height-1] == card)
         {
             result = stack;
             break;
@@ -456,7 +489,7 @@ Rectangle get_target_rect_for_stack(Game *game, Stack stack, Layout layout)
 bool card_is_draggable(Board *b, Card c)
 {
     Stack *s = get_stack_with_card(b, c);
-    return c == s->height-1;
+    return s != NULL;
 }
 
 void compute_final_card_positions(Game *game, Vector2 *final_card_positions)
@@ -539,15 +572,12 @@ int main(int argc, char *argv[])
 
     // Build static card_values table
     int index = 0;
-    for (int i = 0; i < 48; i += 1)
+    for (int i = 0; i < 52; i += 1)
     {
-        if (i < (MAX_SUITS-1) * MAX_RANKS)
-        {
-            card_values[index] = (Card_Value){
-                .suit = i / MAX_RANKS,
-                .rank = i % MAX_RANKS,
-            };
-        } 
+        card_values[index] = (Card_Value){
+            .suit = i / MAX_RANKS,
+            .rank = i % MAX_RANKS,
+        };
 
         index += 1;
     }
@@ -562,18 +592,13 @@ int main(int argc, char *argv[])
         index += 1;
     }
 
-    for (int i = 0; i < 4; i += 1)
-    {
-        card_values[index] = (Card_Value){
-            .suit = i,
-            .rank = RANK_A,
-        };
-
-        index += 1;
-    }
-
     Card deck[CARD_COUNT];
     for (int i = 0; i < CARD_COUNT; i += 1) deck[i] = i;
+
+    for (int i = 0; i < CARD_COUNT; i += 1)
+    {
+        printf("ID %d:\t", i); print_card_string_from_id(i); printf("\n");
+    }
 
     // Setup game.
     static Game game;
@@ -693,12 +718,6 @@ int main(int argc, char *argv[])
         //
         // Input.
         // 
-        // bool IsMouseButtonPressed(int button);  // Check if a mouse button has been pressed once
-        // bool IsMouseButtonDown(int button);     // Check if a mouse button is being pressed
-        // bool IsMouseButtonReleased(int button); // Check if a mouse button has been released once
-        // bool IsMouseButtonUp(int button);       // Check if a mouse button is NOT being pressed
-        // Vector2 GetMousePosition(void);         // Get mouse position XY
-        // Vector2 GetMouseDelta(void);            // Get mouse delta between frames
         game.mouse_position = GetMousePosition();
 
         // TODO(bkaylor): Check if mouse is _pressed_ this frame, instead of down. 
@@ -718,6 +737,7 @@ int main(int argc, char *argv[])
         if (should_reset)
         {
             shuffle_deck(deck);
+            move_aces_to_back(deck);
 
             // Reset stacks
             for (int i = 0; i < board->stack_count; i += 1)
@@ -783,7 +803,7 @@ int main(int argc, char *argv[])
         // Handle dragging.
         if (game.mouse_is_down)
         {
-            if (game.selected_card != -1)
+            if (game.selected_card == -1)
             {
                 // Check for collision with draggable cards
                 float selected_card_best_y = 0;
@@ -833,7 +853,7 @@ int main(int argc, char *argv[])
                     }
                 }
 
-                if (game.selected_card)
+                if (game.selected_card != -1)
                 {
                     is_stack_move = IsMouseButtonDown(0);
                     game.drag_point = (Vector2){
@@ -872,28 +892,30 @@ int main(int argc, char *argv[])
                         int cards_in_stack = 1;
                         if (is_stack_move)
                         {
-                            source_stack = &board->stacks[game.selected_card];
+                            source_stack = get_stack_with_card(board, game.selected_card);
                             Card pc_id= game.selected_card;
                             Card_Value previous_card = card_values[pc_id];
 
-                            while ((source_stack->height - cards_in_stack) > 0)
+                            if (source_stack != NULL)
                             {
-                                int next_index = (source_stack->height-1) - cards_in_stack;
-                                Card next_card_id = source_stack->cards[next_index];
-                                Card_Value next_card = card_values[next_card_id];
-                                can_place = (next_card.suit == previous_card.suit && 
-                                        (abs(next_card.rank - previous_card.rank) == 1));
-                                if (can_place)
+                                while ((source_stack->height - cards_in_stack) > 0)
                                 {
-                                    cards_in_stack += 1;
-                                    previous_card = next_card;
-                                }
-                                else
-                                {
-                                    break;
+                                    int next_index = (source_stack->height-1) - cards_in_stack;
+                                    Card next_card_id = source_stack->cards[next_index];
+                                    Card_Value next_card = card_values[next_card_id];
+                                    can_place = (next_card.suit == previous_card.suit && 
+                                            (abs(next_card.rank - previous_card.rank) == 1));
+                                    if (can_place)
+                                    {
+                                        cards_in_stack += 1;
+                                        previous_card = next_card;
+                                    }
+                                    else
+                                    {
+                                        break;
+                                    }
                                 }
                             }
-
                         }
 
                         if (cards_in_stack <= 1)
@@ -1196,9 +1218,6 @@ int main(int argc, char *argv[])
         char buffer[20];
         snprintf(buffer, sizeof(buffer), "%d wins", win_count);
         DrawTextEx(font, buffer, (Vector2){20, 80}, font_size, font_spacing, BLACK); 
-
-        // void DrawRectangle(int posX, int posY, int width, int height, Color color);
-        // void DrawRectangleRec(Rectangle rec, Color color);
 
         EndDrawing();
     }
