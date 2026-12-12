@@ -1,6 +1,15 @@
 
 // TODO(bkaylor): Bug list
 // Cards on foundations are draggable
+
+// TODO(bkaylor): Feature list
+// Undo/redo
+// Solver
+// Replay seed
+// Seed solvability tracking
+// Smooth card rotation to/from deposit blocker
+// Small animation delay for stacks
+
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,7 +46,7 @@ struct Card_Value
 };
 typedef struct Card_Value Card_Value;
 
-typedef int Card;
+typedef char Card;
 
 enum Stack_Type
 {
@@ -109,6 +118,8 @@ struct Game
     Vector2 mouse_position;
     bool mouse_is_down;
     Vector2 drag_point;
+
+    unsigned int seed;
 };
 typedef struct Game Game;
 
@@ -593,7 +604,7 @@ int main(int argc, char *argv[])
     }
 
     Card deck[CARD_COUNT];
-    for (int i = 0; i < CARD_COUNT; i += 1) deck[i] = i;
+    for (int i = 0; i < CARD_COUNT; i += 1) deck[i] = (char)i;
 
     for (int i = 0; i < CARD_COUNT; i += 1)
     {
@@ -602,6 +613,7 @@ int main(int argc, char *argv[])
 
     // Setup game.
     static Game game;
+    game.seed = 0;
     Board *board = &game.board;
     board->deposit_blocker = -1;
     board->stack_count = 11;
@@ -736,6 +748,8 @@ int main(int argc, char *argv[])
 
         if (should_reset)
         {
+            SetRandomSeed(game.seed++);
+            // int GetRandomValue(int min, int max);
             shuffle_deck(deck);
             move_aces_to_back(deck);
 
