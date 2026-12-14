@@ -505,8 +505,6 @@ Rectangle get_target_rect_for_stack(Game *game, Stack stack, Layout layout)
     }
     else // Dropping onto empty stack
     {
-        // TODO(bkaylor): Why is `i` here? Maybe we shouldn't have to on-the-fly recompute the position
-        // of each stack ... or each stack could just know which one it is.
         result = (Rectangle){
             .x = layout.board_origin.x + (stack.id * layout.stack_deltas.x) - 
                 (layout.target_rect_dimensions.x/2),
@@ -753,16 +751,11 @@ int main(int argc, char *argv[])
         // 
         game.mouse_position = GetMousePosition();
 
-        // TODO(bkaylor): Check if mouse is _pressed_ this frame, instead of down. 
-        // Otherwise, you can pick up a card while dragging the mouse when you 
-        // aren't holding a card.
+        // TODO(bkaylor): Pickup only on pressed, but we do need this still.
         game.mouse_is_down = IsMouseButtonDown(0) || IsMouseButtonDown(1);
 
         should_reset = (should_reset || first_time || IsKeyPressed(KEY_R));
 
-        // TODO(bkaylor): Add an undo button. In Fortune's Foundation, it's a button 
-        // at the top middle of the screen. We could do either a button, or just 
-        // a key (or key chord).
         should_undo = IsKeyDown(KEY_LEFT_CONTROL) && IsKeyPressed(KEY_Z);
         should_redo = IsKeyDown(KEY_LEFT_CONTROL) && IsKeyPressed(KEY_Y);
 
@@ -919,7 +912,7 @@ int main(int argc, char *argv[])
 
                 if (game.selected_card != -1)
                 {
-                    is_stack_move = IsMouseButtonDown(0);
+                    is_stack_move = IsMouseButtonPressed(0);
                     game.drag_point = (Vector2){
                         .x = game.mouse_position.x - game.card_positions[game.selected_card].x,
                         .y = game.mouse_position.y - game.card_positions[game.selected_card].y,
