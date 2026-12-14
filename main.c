@@ -63,25 +63,23 @@ struct Stack
     int height;
     int max_height;
     int start_height;
-    Card cards[20];
+    Card cards[CARD_COUNT];
 
     Vector2 position;
     Vector2 delta;
 };
 typedef struct Stack Stack;
 
+#define STACK_COUNT 11
+#define DEPOSIT_COUNT 4
+#define TAROT_DEPOSIT_COUNT 2
+
 struct Board
 {
-    int stack_count;
-    Stack stacks[11];
-
-    int deposit_count;
-    Stack deposits[4];
-
-    Card deposit_blocker;
-
-    int tarot_deposit_count;
-    Stack tarot_deposits[2];
+    Stack stacks[STACK_COUNT];
+    Stack deposits[DEPOSIT_COUNT];
+    Stack tarot_deposits[TAROT_DEPOSIT_COUNT];
+    Card  deposit_blocker;
 };
 typedef struct Board Board; 
 
@@ -125,6 +123,29 @@ typedef struct Game Game;
 
 static Card_Value card_values[CARD_COUNT];
 
+void push_history(History *history, Board *board)
+{
+    int capacity = sizeof(history->boards)/sizeof(Board);
+
+    if (history->count < capacity-1)
+    {
+        history->boards[history->count] = *board;
+        history->count += 1;
+    }
+}
+
+bool pop_history(History *history, Board *board)
+{
+    if (history->count > 0)
+    {
+        *board = history->boards[history->count-1];
+        history->count -= 1;
+        return true;
+    }
+    
+    return false;
+}
+
 void print_card_string_from_id(int id)
 {
     Card_Value card_value = card_values[id];
@@ -157,6 +178,7 @@ void print_card_string_from_id(int id)
         case RANK_K:  rank_letter = 'K'; break;
     }
 
+    // TODO(bkaylor): Tarot rank can't be a letter.
     printf("%c%c", suit_letter, rank_letter);
 }
 
@@ -306,19 +328,19 @@ int peek_stack(Stack stack)
     return result;
 }
 
-Stack_Type get_stack_type_from_id(Board board, int id)
+Stack_Type get_stack_type_from_id(int id)
 {
     Stack_Type result = STACK;
 
-    if (id < board.stack_count)
+    if (id < STACK_COUNT)
     {
         result = STACK;
     }
-    else if (id < board.stack_count + board.deposit_count)
+    else if (id < STACK_COUNT + DEPOSIT_COUNT)
     {
         result = DEPOSIT;
     }
-    else if (id < board.stack_count + board.deposit_count + board.tarot_deposit_count)
+    else if (id < STACK_COUNT + DEPOSIT_COUNT + TAROT_DEPOSIT_COUNT)
     {
         result = TAROT_DEPOSIT;
     }
@@ -336,17 +358,17 @@ Stack *get_stack_from_id(Board *board, int id)
 
     if (id != -1)
     {
-        if (id < board->stack_count)
+        if (id < STACK_COUNT)
         {
             result = &board->stacks[id];
         }
-        else if (id < board->stack_count + board->deposit_count)
+        else if (id < STACK_COUNT + DEPOSIT_COUNT)
         {
-            result = &board->deposits[id - board->stack_count];
+            result = &board->deposits[id - STACK_COUNT];
         }
         else
         {
-            result = &board->tarot_deposits[id - (board->stack_count + board->deposit_count)];
+            result = &board->tarot_deposits[id - (STACK_COUNT + DEPOSIT_COUNT)];
         }
     }
 
@@ -362,7 +384,7 @@ Stack *get_stack_with_card(Board *board, Card card)
 {
     Stack *result = NULL;
 
-    int total_stack_count = board->stack_count + board->deposit_count + board->tarot_deposit_count;
+    int total_stack_count = STACK_COUNT + DEPOSIT_COUNT + TAROT_DEPOSIT_COUNT;
     for (int i = 0; i < total_stack_count; i += 1)
     {
         Stack *stack = get_stack_from_id(board, i);
@@ -508,7 +530,7 @@ void compute_final_card_positions(Game *game, Vector2 *final_card_positions)
     Board board = game->board;
 
     // Update positions of cards in stacks
-    for (int i = 0; i < board.stack_count; i += 1)
+    for (int i = 0; i < STACK_COUNT; i += 1)
     {
         Stack *stack = &board.stacks[i]; 
         for (int j = 0; j < stack->height; j += 1)
@@ -519,7 +541,7 @@ void compute_final_card_positions(Game *game, Vector2 *final_card_positions)
     }
 
     // Update positions of cards in deposits
-    for (int i = 0; i < board.deposit_count; i += 1)
+    for (int i = 0; i < DEPOSIT_COUNT; i += 1)
     {
         Stack *deposit = &board.deposits[i];
         for (int j = 0; j < deposit->height; j += 1)
@@ -552,7 +574,7 @@ void compute_final_card_positions(Game *game, Vector2 *final_card_positions)
     if (board.deposit_blocker != -1 && (board.deposit_blocker != game->selected_card))
     {
         final_card_positions[board.deposit_blocker] = (Vector2){
-            .x = game->layout.board_origin.x + (((board.stack_count-1.5f)*game->layout.stack_deltas.x)),
+            .x = game->layout.board_origin.x + (((STACK_COUNT-1.5f)*game->layout.stack_deltas.x)),
             .y = game->layout.board_origin.y - (game->layout.card_dimensions.y + game->layout.stack_deltas.y) + game->layout.card_dimensions.x/3,
         };
     }
@@ -616,9 +638,6 @@ int main(int argc, char *argv[])
     game.seed = 0;
     Board *board = &game.board;
     board->deposit_blocker = -1;
-    board->stack_count = 11;
-    board->deposit_count = 4;
-    board->tarot_deposit_count = 2;
 
     int deposit_max_height = 15;
     int stack_padding = 15;
@@ -644,7 +663,7 @@ int main(int argc, char *argv[])
         .y = 20 * layout->card_scale,
     };
     layout->board_dimensions = (Vector2){
-        .x = layout->stack_deltas.x * board->stack_count,
+        .x = layout->stack_deltas.x * STACK_COUNT,
         .y = layout->stack_deltas.y * deposit_max_height,
     };
     layout->board_origin = (Vector2){
@@ -653,7 +672,7 @@ int main(int argc, char *argv[])
     };
 
 
-    for (int i = 0; i < board->stack_count; i += 1)
+    for (int i = 0; i < STACK_COUNT; i += 1)
     {
         board->stacks[i].id = i;
         board->stacks[i].height = 0;
@@ -669,15 +688,15 @@ int main(int argc, char *argv[])
         };
     }
 
-    for (int i = 0; i < board->deposit_count; i += 1)
+    for (int i = 0; i < DEPOSIT_COUNT; i += 1)
     {
         board->deposits[i] = (Stack){
-            .id = board->stack_count + i,
+            .id = STACK_COUNT + i,
             .height = 0,
             .max_height = 13,
             .start_height = 1,
             .position = (Vector2){
-                .x = layout->board_origin.x + ((board->stack_count-(4-i))*layout->stack_deltas.x),
+                .x = layout->board_origin.x + ((STACK_COUNT-(4-i))*layout->stack_deltas.x),
                 .y = layout->board_origin.y - (layout->card_dimensions.y + layout->stack_deltas.y),
             },
             .delta = (Vector2){
@@ -689,7 +708,7 @@ int main(int argc, char *argv[])
 
     {
         board->tarot_deposits[0] = (Stack){
-            .id = board->stack_count + board->deposit_count + 0,
+            .id = STACK_COUNT + DEPOSIT_COUNT + 0,
             .height = 0,
             .max_height = 22,
             .start_height = 0,
@@ -706,7 +725,7 @@ int main(int argc, char *argv[])
 
     {
         board->tarot_deposits[1] = (Stack){
-            .id = board->stack_count + board->deposit_count + 1,
+            .id = STACK_COUNT + DEPOSIT_COUNT + 1,
             .height = 0,
             .max_height = 22,
             .start_height = 0,
@@ -723,6 +742,8 @@ int main(int argc, char *argv[])
 
     bool first_time = true;
     bool should_reset = false;
+    bool should_undo = false;
+    bool should_redo = false;
     while (!WindowShouldClose())
     {
         dt = GetFrameTime() * 1000;
@@ -742,6 +763,8 @@ int main(int argc, char *argv[])
         // TODO(bkaylor): Add an undo button. In Fortune's Foundation, it's a button 
         // at the top middle of the screen. We could do either a button, or just 
         // a key (or key chord).
+        should_undo = IsKeyDown(KEY_LEFT_CONTROL) && IsKeyPressed(KEY_Z);
+        should_redo = IsKeyDown(KEY_LEFT_CONTROL) && IsKeyPressed(KEY_Y);
 
         // TODO(bkaylor): Add a "check if stuck" button. This is big- would require 
         // essentially writing a solver.
@@ -749,19 +772,19 @@ int main(int argc, char *argv[])
         if (should_reset)
         {
             SetRandomSeed(game.seed++);
-            // int GetRandomValue(int min, int max);
+
             shuffle_deck(deck);
             move_aces_to_back(deck);
 
             // Reset stacks
-            for (int i = 0; i < board->stack_count; i += 1)
+            for (int i = 0; i < STACK_COUNT; i += 1)
             {
                 Stack *stack = &board->stacks[i]; 
                 stack->height = 0;
             }
 
             // Reset deposits and deposit aces
-            for (int i = 0; i < board->deposit_count; i += 1)
+            for (int i = 0; i < DEPOSIT_COUNT; i += 1)
             {
                 Stack *deposit = &board->deposits[i];
                 deposit->height = 0;
@@ -771,7 +794,7 @@ int main(int argc, char *argv[])
             }
 
             // Reset tarot deposits
-            for (int i = 0; i < board->tarot_deposit_count; i += 1)
+            for (int i = 0; i < TAROT_DEPOSIT_COUNT; i += 1)
             {
                 Stack *tarot_deposit = &board->tarot_deposits[i];
                 tarot_deposit->height = 0;
@@ -780,9 +803,13 @@ int main(int argc, char *argv[])
             // Reset deposit blocker
             board->deposit_blocker = -1;
 
+            // Reset history
+            game.undo_history.count = 0;
+            game.redo_history.count = 0;
+
             // Distribute cards to stacks
             int card_index = 0;
-            for (int i = 0; i < board->stack_count; i += 1)
+            for (int i = 0; i < STACK_COUNT; i += 1)
             {
                 // Skip middle stack.
                 if (i == 5) continue;
@@ -806,6 +833,29 @@ int main(int argc, char *argv[])
             first_time = false;
 
             game.selected_card = -1;
+        }
+
+        if (should_undo)
+        {
+            Board undo_board;
+            if (pop_history(&game.undo_history, &undo_board))
+            {
+                push_history(&game.redo_history, &game.board);
+                game.board = undo_board;
+            }
+
+            should_undo = false;
+        }
+
+        if (should_redo)
+        {
+            Board redo_board;
+            if (pop_history(&game.redo_history, &redo_board))
+            {
+                push_history(&game.undo_history, &game.board);
+                game.board = redo_board;
+            }
+            should_redo = false;
         }
 
         //
@@ -889,7 +939,7 @@ int main(int argc, char *argv[])
                     position_to_use_for_collision.x -= layout->card_dimensions.y/2;
                 }
 
-                for (int i = 0; i < board->stack_count; i += 1)
+                for (int i = 0; i < STACK_COUNT; i += 1)
                 {
                     Stack *stack = &board->stacks[i]; 
                     if (stack->height == stack->max_height) continue;
@@ -932,6 +982,8 @@ int main(int argc, char *argv[])
                             }
                         }
 
+                        push_history(&game.undo_history, &game.board);
+
                         if (cards_in_stack <= 1)
                         {
                             move_card_to_stack(board, stack, game.selected_card);
@@ -950,7 +1002,7 @@ int main(int argc, char *argv[])
                 }
 
                 // Four target rects for deposits.
-                for (int i = 0; i < board->deposit_count; i += 1)
+                for (int i = 0; i < DEPOSIT_COUNT; i += 1)
                 {
                     Stack *deposit = &board->deposits[i]; 
                     Rectangle deposit_target_rect = get_target_rect_for_stack(&game, *deposit, *layout);
@@ -960,6 +1012,7 @@ int main(int argc, char *argv[])
                             deposit_target_rect);
                     if (card_is_over_deposit && can_place)
                     {
+                        push_history(&game.undo_history, &game.board);
                         move_card_to_stack(board, deposit, game.selected_card);
                         break;
                     }
@@ -974,6 +1027,7 @@ int main(int argc, char *argv[])
                             tarot_deposit_target_rect);
                     if (card_is_over_tarot_deposit && can_place)
                     {
+                        push_history(&game.undo_history, &game.board);
                         move_card_to_stack(board, tarot_deposit, game.selected_card);
                     }
                 }
@@ -986,6 +1040,7 @@ int main(int argc, char *argv[])
                             game.card_positions[game.selected_card], tarot_deposit_target_rect);
                     if (card_is_over_tarot_deposit && can_place)
                     {
+                        push_history(&game.undo_history, &game.board);
                         move_card_to_stack(board, tarot_deposit, game.selected_card);
                     }
                 }
@@ -994,7 +1049,7 @@ int main(int argc, char *argv[])
                 if (board->deposit_blocker == -1)
                 {
                     Rectangle deposit_blocker_target_rect = {
-                        .x = layout->board_origin.x + ((board->stack_count-4)*layout->stack_deltas.x),
+                        .x = layout->board_origin.x + ((STACK_COUNT-4)*layout->stack_deltas.x),
                         .y = layout->board_origin.y - (layout->card_dimensions.y + layout->stack_deltas.y),
                         .width = layout->card_dimensions.x * 4,
                         .height = layout->card_dimensions.y,
@@ -1004,6 +1059,8 @@ int main(int argc, char *argv[])
                             game.card_positions[game.selected_card], deposit_blocker_target_rect);
                     if (card_is_over_deposit_blocker)
                     {
+                        push_history(&game.undo_history, &game.board);
+
                         // Move selected card to deposit blocker space.
                         int old_stack_id = get_stack_with_card(board, game.selected_card)->id;
                         board->stacks[old_stack_id].height -= 1;
@@ -1024,7 +1081,7 @@ int main(int argc, char *argv[])
         // Check the next card for each deposit
         if (board->deposit_blocker == -1)
         {
-            for (int i = 0; i < board->deposit_count; i += 1)
+            for (int i = 0; i < DEPOSIT_COUNT; i += 1)
             {
                 Stack *deposit = &board->deposits[i];
                 if (deposit->height != 0)
@@ -1083,7 +1140,7 @@ int main(int argc, char *argv[])
 
         // Move any movable cards at the top of each stack.
         {
-            for (int i = 0; i < board->stack_count; i += 1)
+            for (int i = 0; i < STACK_COUNT; i += 1)
             {
                 Stack *stack = &board->stacks[i];
                 if (stack->height > 0)
@@ -1142,7 +1199,7 @@ int main(int argc, char *argv[])
         if (!something_is_moving)
         {
             int non_empty_stacks = 0;
-            for (int i = 0; i < board->stack_count; i += 1)
+            for (int i = 0; i < STACK_COUNT; i += 1)
             {
                 Stack stack = board->stacks[i]; 
                 if (stack.height != 0)
@@ -1183,7 +1240,7 @@ int main(int argc, char *argv[])
         // Draw cards.
         for (int draw_pass = 0; draw_pass < 2; draw_pass += 1)
         {
-            int total_stack_count = board->stack_count + board->deposit_count + board->tarot_deposit_count;
+            int total_stack_count = STACK_COUNT + DEPOSIT_COUNT + TAROT_DEPOSIT_COUNT;
             for (int i = 0; i < total_stack_count; i += 1)
             {
                 Stack *stack = get_stack_from_id(board, i);
